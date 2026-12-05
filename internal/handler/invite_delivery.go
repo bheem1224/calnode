@@ -110,6 +110,14 @@ func (h *Handler) applyInviteDelivery(ctx context.Context, d *mailer.BookingData
 // hosts' events are guestless (Calnode-sent or no invite) - without the booker as a guest
 // (see ICSWithoutAttendee).
 func (h *Handler) applyHostInvite(ctx context.Context, d *mailer.BookingData, mode, hostID string) {
+	// Every host gets their own profile timezone, including collective hosts and
+	// reassigned bookings. Keep the attendee's timezone on the original data.
+	d.HostTimezone = "UTC"
+	if err := h.db.QueryRowContext(ctx,
+		`SELECT COALESCE(NULLIF(iana_timezone, ''), 'UTC') FROM users WHERE id = ?`, hostID).
+		Scan(&d.HostTimezone); err != nil {
+		h.logger.ErrorContext(ctx, "load host notification timezone", "error", err, "host_id", hostID)
+	}
 	d.HideHostInInvite = false
 	d.ICSWithoutAttendee = hostEventsGuestless(mode)
 	d.AttachICS = h.noConnectedDestination(ctx, hostID)

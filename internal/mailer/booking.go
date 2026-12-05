@@ -19,6 +19,7 @@ type BookingData struct {
 	EventTypeSlug      string
 	HostName           string
 	HostEmail          string
+	HostTimezone       string // host notification timezone; empty/invalid falls back to UTC
 	OrganizerName      string
 	OrganizerEmail     string
 	OrganizerTimezone  string
@@ -254,7 +255,8 @@ func SendConfirmationToHost(ctx context.Context, m Mailer, d BookingData) error 
 		return nil
 	}
 	d.HideManageLink = true
-	d.Locale = nil // host emails stay English regardless of the attendee's locale — see BookingData.Locale
+	d.Locale = nil                       // host emails stay English regardless of the attendee's locale — see BookingData.Locale
+	d.OrganizerTimezone = d.HostTimezone // render this host-only copy in the recipient's timezone
 	msg := Message{
 		To:      []string{d.HostEmail},
 		Subject: "New booking: " + d.EventTypeName + " with " + d.OrganizerName,
@@ -315,6 +317,7 @@ func SendCancellationToHost(ctx context.Context, m Mailer, d BookingData) error 
 	}
 	d.HideManageLink = true
 	d.Locale = nil // host emails stay English regardless of the attendee's locale — see BookingData.Locale
+	d.OrganizerTimezone = d.HostTimezone
 	msg := Message{
 		To:      []string{d.HostEmail},
 		Subject: "Booking cancelled: " + d.EventTypeName + " with " + d.OrganizerName,
@@ -373,6 +376,7 @@ func SendRescheduleToHost(ctx context.Context, m Mailer, d BookingData) error {
 	}
 	d.HideManageLink = true
 	d.Locale = nil // host emails stay English regardless of the attendee's locale — see BookingData.Locale
+	d.OrganizerTimezone = d.HostTimezone
 	msg := Message{
 		To:      []string{d.HostEmail},
 		Subject: "Booking rescheduled: " + d.EventTypeName + " with " + d.OrganizerName,
