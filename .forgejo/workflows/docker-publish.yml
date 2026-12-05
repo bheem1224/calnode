@@ -13,6 +13,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Verify Docker daemon is available
+        run: |
+          if ! docker info >/dev/null 2>&1; then
+            echo '::error::Docker is unavailable inside this job. Check that the runner Docker daemon or DinD service is running and that the job has the correct socket mount or DOCKER_HOST configuration.'
+            echo 'See docs/registry-publishing.md. Installing Buildx does not provide a Docker daemon.'
+            exit 1
+          fi
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -67,6 +75,7 @@ jobs:
       - name: Registry failure guidance
         if: failure()
         run: |
+          echo 'If Docker verification or Buildx setup failed, fix the runner Docker connection before checking registry credentials.'
           echo 'If Build Docker image passed, compilation succeeded. Check the registry login/publish step for the failing host.'
           echo 'REGISTRY_TOKEN must allow the Forgejo actor to write packages in the Forgejo repository namespace.'
           echo 'Forgejo Actions secrets GHCR_USERNAME and GHCR_TOKEN must name a GitHub account with package write access.'

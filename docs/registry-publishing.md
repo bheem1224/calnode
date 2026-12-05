@@ -40,3 +40,21 @@ The workflow's separate build and publish steps make a registry rejection
 distinguishable from a compilation failure; successful pushes to both registries
 are the final publication checks. This is a separate Forgejo workflow from `ci.yml`; a
 successful Docker build does not by itself mean the CI test job passed.
+
+## Docker daemon unavailable in the runner job
+
+An error such as `dial unix /var/run/docker.sock: connect: no such file or directory`
+during Buildx setup means the job cannot reach its configured Docker daemon. It
+occurs before the Dockerfile build or registry login. The Node `punycode`
+deprecation warning is unrelated to this connection failure.
+
+Check Docker access from inside the job with `docker info`. For a containerized
+Forgejo runner, being able to launch job containers does not automatically give
+those containers Docker access. Restore the intended socket mount or the
+`DOCKER_HOST` connection to the runner's Docker-in-Docker service, and ensure the
+daemon is running. Buildx alone does not start or install that daemon.
+
+Configure this on the build runner, without changing the application VM or giving
+jobs access to a production Docker host. Forgejo documents the available runner
+configurations and their isolation tradeoffs in
+[Utilizing Docker within Actions](https://forgejo.org/docs/latest/admin/actions/docker-access/).
