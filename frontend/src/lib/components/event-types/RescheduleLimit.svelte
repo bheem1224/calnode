@@ -18,5 +18,5 @@
       </Tooltip.Root>
     </Tooltip.Provider>
   </div>
-  <Input id="max-reschedules" type="number" min="0" max="1000" step="1" bind:value class="min-h-11 max-w-40" aria-invalid={!Number.isInteger(value) || value < 0 || value > 1000} />
+  <Input id="max-reschedules" type="number" min="0" max="1000" step="1" bind:value class="min-h-11 max-w-28" aria-invalid={!Number.isInteger(value) || value < 0 || value > 1000} />
 </div>
