@@ -22,7 +22,9 @@ test('fall-back slots distinguish repeated clock times by offset', () => {
   assert.notEqual(first,second);
   const london = [B.formatTime('2027-10-31T00:30:00Z','Europe/London','en-GB','24h'), B.formatTime('2027-10-31T01:30:00Z','Europe/London','en-GB','24h')];
   assert.notEqual(london[0],london[1]);
-  assert.match(london[0],/GMT\+1/); assert.match(london[1],/GMT$/);
+  // Intl/ICU versions render the zero offset as either GMT or GMT+0.
+  // Both must remain distinct from the first occurrence's GMT+1.
+  assert.match(london[0],/GMT\+1$/); assert.match(london[1],/GMT(?:\+0)?$/);
 });
 
 test('spring-forward slots skip the missing local hour; Arizona stays fixed', () => {
