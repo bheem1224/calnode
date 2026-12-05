@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import CalendarSelectionList from '$lib/components/CalendarSelectionList.svelte';
  import MeetingDefaults from '$lib/components/MeetingDefaults.svelte';
 	import { page } from '$app/state';
 	import { api, type CalendarStatus, type ZoomStatus, type CalendarPick, type CalendarConnection } from '$lib/api';
@@ -204,23 +205,6 @@
 		}
 	}
 
-	// Exclusive within this account's list, but clearable: selecting the current
-	// destination again removes it (plain radios can't express "none", and the
-	// backend accepts a save with no destination — writes then fall back to the
-	// account's bound calendar). The backend clears the flag across every other
-	// account when it saves, so the UI only has to keep this list consistent.
-	function pickDestination(chosen: CalendarPick) {
-		pickerCals = pickerCals.map((c) => ({ ...c, is_destination: c.id === chosen.id }));
-	}
-
-	function toggleDestination(chosen: CalendarPick) {
-		if (chosen.is_destination) {
-			pickerCals = pickerCals.map((c) => ({ ...c, is_destination: false }));
-		} else {
-			pickDestination(chosen);
-		}
-	}
-
 	async function savePicker(c: CalendarConnection) {
 		pickerSaving = true;
 		pickerErr = '';
@@ -409,6 +393,7 @@
 												aria-label="Check {sub.name} for conflicts"
 											/>
 											<span class="truncate">{sub.name}</span>
+											{#if sub.is_holiday}<span class="shrink-0 text-xs text-muted-foreground">{$t('calendar.picker.holidayBadge')}</span>{/if}
 											{#if sub.is_destination}
 												<span class="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">Adding events to</span>
 											{/if}
@@ -429,38 +414,7 @@
 								{:else if pickerCals.length === 0}
 									<p class="text-xs text-muted-foreground">{$t('calendar.noCalendars')}</p>
 								{:else}
-									<p class="text-xs text-muted-foreground">
-										{$t('calendar.picker.instructions')}
-									</p>
-									<div class="space-y-1.5">
-										<div class="flex items-center gap-2 pb-1 text-xs font-medium text-muted-foreground">
-											<span class="w-10 shrink-0 text-center">{$t('calendar.picker.check')}</span>
-											<span class="w-20 shrink-0 text-center">{$t('calendar.picker.destination')}</span>
-											<span>{$t('calendar.picker.calendar')}</span>
-										</div>
-										{#each pickerCals as cal (cal.id)}
-											<div class="flex items-center gap-2 text-sm">
-												<span class="w-10 shrink-0 text-center">
-													<input type="checkbox" bind:checked={cal.check_conflicts} disabled={pickerSaving}
-														aria-label={$t('calendar.picker.checkAria', { name: cal.name })} />
-												</span>
-												<span class="w-20 shrink-0 text-center">
-													<!-- One destination per account in the UI; the API enforces one per user
-													     across all accounts and moves the account-level destination to match.
-													     A checkbox (not a radio) so the choice can be cleared again. -->
-													<input type="checkbox" disabled={pickerSaving || !cal.writable}
-														checked={cal.is_destination}
-														onchange={() => toggleDestination(cal)}
-														aria-label={$t('calendar.picker.destinationAria', { name: cal.name })} />
-												</span>
-												<span class="truncate">
-													{cal.name}
-													{#if cal.primary}<span class="ml-1 text-xs text-muted-foreground">{$t('calendar.picker.primary')}</span>{/if}
-													{#if !cal.writable}<span class="ml-1 text-xs text-muted-foreground">{$t('calendar.picker.readOnly')}</span>{/if}
-												</span>
-											</div>
-										{/each}
-									</div>
+									<CalendarSelectionList bind:calendars={pickerCals} provider={c.provider} disabled={pickerSaving} />
 									<div class="flex items-center gap-2 pt-1">
 										<Button size="sm" onclick={() => savePicker(c)} disabled={pickerSaving}>
 											{pickerSaving ? $t('calendar.saving') : $t('common.save')}

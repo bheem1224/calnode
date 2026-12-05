@@ -239,8 +239,9 @@ func (c *Client) httpClient(ctx context.Context, userID string, checkConflicts, 
 // fbConn is one conflict-check connection's authorized client + the calendar ids to check
 // (the account's selected sub-calendars, or its single bound calendar when unselected).
 type fbConn struct {
-	hc     *http.Client
-	calIDs []string
+	hc       *http.Client
+	calIDs   []string
+	holidays []string
 }
 
 func (c *Client) freeBusyConnections(ctx context.Context, userID string) ([]fbConn, error) {
@@ -269,18 +270,26 @@ func (c *Client) freeBusyConnections(ctx context.Context, userID string) ([]fbCo
 	// its own query, which would deadlock the single-connection pool against an open cursor.
 	var conns []fbConn
 	for _, d := range data {
-		calIDs, err := calendar.ConflictCalendarIDs(ctx, c.db, "google", userID, d.accountEmail, d.calID)
+		selected, err := calendar.ConflictCalendars(ctx, c.db, "google", userID, d.accountEmail, d.calID)
 		if err != nil {
 			return nil, fmt.Errorf("gcal: resolve conflict calendars: %w", err)
 		}
-		if len(calIDs) == 0 {
+		if len(selected) == 0 {
 			continue // account fully deselected
+		}
+		var calIDs, holidays []string
+		for _, cal := range selected {
+			if cal.Holiday {
+				holidays = append(holidays, cal.ID)
+			} else {
+				calIDs = append(calIDs, cal.ID)
+			}
 		}
 		hc, err := c.buildClient(ctx, userID, d.accessEnc, d.refreshEnc, d.calID, d.expiryStr, d.accountEmail)
 		if err != nil {
 			return nil, fmt.Errorf("gcal: load conflict calendar credentials: %w", err)
 		}
-		conns = append(conns, fbConn{hc: hc, calIDs: calIDs})
+		conns = append(conns, fbConn{hc: hc, calIDs: calIDs, holidays: holidays})
 	}
 	return conns, nil
 }

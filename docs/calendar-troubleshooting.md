@@ -16,3 +16,13 @@ If booking reports that availability could not be checked:
 4. For recurring expiry, check Google publishing status or the Microsoft tenant's access policy.
 
 References: [Google OAuth refresh-token expiration](https://developers.google.com/identity/protocols/oauth2#expiration), [Microsoft refresh tokens](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens).
+
+## Holiday calendars
+
+In **Calendar → Manage calendars**, mark a Google or Microsoft feed with **Use as holiday calendar** and save. Its existing **Check for conflicts** toggle controls whether it blocks availability. Classification is off by default and remains saved when the conflict toggle is off, a calendar is renamed, or its connection token is refreshed.
+
+A marked feed blocks every date containing an event, including events shown as free or transparent. Choose a regional feed containing the holidays you actually observe; Calnode does not infer your country or distinguish public holidays from other observances in that feed. Date-only and timed entries both close whole dates in the host's active availability-schedule timezone. Multi-day events have an exclusive end date, and daylight-saving transitions use timezone rules rather than fixed 24-hour blocks.
+
+Ordinary calendars retain their existing free/busy behavior. The holiday setting applies to slot listings, personal/team bookings, round-robin host selection and rescheduling. Calnode does not change provider calendars or cancel existing bookings. An unreadable holiday feed prevents a new booking/reschedule from being committed until availability can be verified.
+
+Migration `00107_holiday_calendars.sql` adds the setting without enabling it on existing calendars. After deployment, classify the intended feeds once; enabling their conflict toggles alone retains ordinary free/busy behavior until that classification is saved.

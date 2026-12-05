@@ -85,17 +85,19 @@ func (h *Handler) RescheduleBooking(w http.ResponseWriter, r *http.Request) {
 
 	newEnd := booking.RescheduledEnd(previousStart, previousEnd, newStart, durMins)
 
-	if err := h.validateRescheduleTime(r.Context(), id, etID, hostID, newStart, newEnd); err != nil {
-		if errors.Is(err, errSlotUnavailable) {
-			h.writeError(w, http.StatusConflict, "this slot is no longer available")
+	if !previousStart.Equal(newStart) || !previousEnd.Equal(newEnd) {
+		if err := h.validateRescheduleTime(r.Context(), id, etID, hostID, newStart, newEnd); err != nil {
+			if errors.Is(err, errSlotUnavailable) {
+				h.writeError(w, http.StatusConflict, "this slot is no longer available")
+				return
+			}
+			h.logger.ErrorContext(r.Context(), "reschedule booking: validate time", "error", err)
+			h.writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-		h.logger.ErrorContext(r.Context(), "reschedule booking: validate time", "error", err)
-		h.writeError(w, http.StatusInternalServerError, "internal error")
-		return
 	}
 
-	updated, err := h.bookingSvc.Reschedule(r.Context(), id, newStart, newEnd)
+	updated, changed, err := h.bookingSvc.RescheduleWithChange(r.Context(), id, newStart, newEnd)
 	if errors.Is(err, booking.ErrDoubleBooked) {
 		h.writeError(w, http.StatusConflict, "that time slot is no longer available")
 		return
@@ -124,5 +126,8 @@ func (h *Handler) RescheduleBooking(w http.ResponseWriter, r *http.Request) {
 	// with the manage-token reschedule flow — see rescheduleSideEffects in
 	// manage_handler.go. etSlug is unused here now; it's re-derived inside the helper
 	// via loadCancellationData's own join, which is equivalent.
+	if !changed {
+		return
+	}
 	go h.rescheduleSideEffects(*updated, etID, previousStart, previousEnd) // #nosec G118 -- deliberately its own context.Background(); see rescheduleSideEffects' doc comment
 }

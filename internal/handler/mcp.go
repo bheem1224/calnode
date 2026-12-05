@@ -524,15 +524,18 @@ func (h *Handler) mcpRescheduleBooking(ctx context.Context, _ *mcp.CallToolReque
 		return nil, bookingJSON{}, fmt.Errorf("load duration: %w", err)
 	}
 	newEnd := booking.RescheduledEnd(b.StartAt, b.EndAt, newStart, durMins)
-	if err := h.validateRescheduleTime(ctx, b.ID, b.EventTypeID, b.HostID, newStart, newEnd); err != nil {
-		if errors.Is(err, errSlotUnavailable) {
-			return nil, bookingJSON{}, fmt.Errorf("that time slot is no longer available")
+	if !b.StartAt.Equal(newStart) || !b.EndAt.Equal(newEnd) {
+		if err := h.validateRescheduleTime(ctx, b.ID, b.EventTypeID, b.HostID, newStart, newEnd); err != nil {
+			if errors.Is(err, errSlotUnavailable) {
+				return nil, bookingJSON{}, fmt.Errorf("that time slot is no longer available")
+			}
+			return nil, bookingJSON{}, fmt.Errorf("validate reschedule time: %w", err)
 		}
-		return nil, bookingJSON{}, fmt.Errorf("validate reschedule time: %w", err)
+
 	}
 
 	previousStart, previousEnd := b.StartAt, b.EndAt
-	updated, err := h.bookingSvc.Reschedule(ctx, b.ID, newStart, newEnd)
+	updated, changed, err := h.bookingSvc.RescheduleWithChange(ctx, b.ID, newStart, newEnd)
 	if err != nil {
 		switch {
 		case errors.Is(err, booking.ErrDoubleBooked):
@@ -547,6 +550,9 @@ func (h *Handler) mcpRescheduleBooking(ctx context.Context, _ *mcp.CallToolReque
 	}
 	out := toBookingJSON(updated)
 	out.EventTypeSlug = h.slugForEventTypeID(ctx, updated.EventTypeID)
+	if !changed {
+		return nil, out, nil
+	}
 	go h.rescheduleSideEffects(*updated, b.EventTypeID, previousStart, previousEnd) // #nosec G118 -- deliberately its own context.Background(); see rescheduleSideEffects' doc comment
 	return nil, out, nil
 }

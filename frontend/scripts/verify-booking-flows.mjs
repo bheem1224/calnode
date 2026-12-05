@@ -242,7 +242,9 @@ try {
     assert.ok(lastCompleted.manage_url,'Completed booking omitted its manage URL');
     // A hidden event remains directly bookable; its one-time URL must still be
     // consumed independently, and the resulting booking must remain manageable.
-    const privateEvent = await event('matrix-private', {is_public:false});
+    // This layout fixture moves one booking across all viewport/theme variants.
+    // Quota enforcement has dedicated service/API tests; disable it only here.
+    const privateEvent = await event('matrix-private', {is_public:false,max_reschedules:0});
     assert.equal((await fetch(origin+'/v1/event-types/matrix-private/slots')).status,200);
     const privateLink = await api('/v1/event-types/'+privateEvent.id+'/single-use-links',{expires_in_hours:72});
     const privateDay = new Date(Date.now()+3*86400000).toISOString().slice(0,10);

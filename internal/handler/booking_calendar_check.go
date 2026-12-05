@@ -61,7 +61,13 @@ func (h *Handler) calendarFreeHosts(ctx context.Context, et *bookableEventType, 
 		wg.Add(1)
 		go func(id string) {
 			defer wg.Done()
-			free, err := h.calendarFreeAt(ctx, gc, id, window)
+			loc, _, _, err := h.loadHostScheduleWithOverride(ctx, id, et.ID, nil)
+			var free bool
+			if err == nil {
+				free, err = h.calendarFreeAt(calendar.WithHolidayLocation(ctx, loc), gc, id, window)
+			} else {
+				err = fmt.Errorf("%w: %w", errCalendarUnavailable, err)
+			}
 			mu.Lock()
 			verdicts[id] = verdict{free, err}
 			mu.Unlock()
@@ -124,12 +130,11 @@ func (h *Handler) calendarFreeAt(ctx context.Context, gc calendarFreeBusy, userI
 		}
 		return false, fmt.Errorf("load own calendar events: %w", err)
 	}
-	busy, err := gc.FreeBusy(calendar.FreshCheck(ctx), userID, window.Start, window.End)
+	busy, err := gc.FreeBusy(calendar.WithBusyExclusions(calendar.FreshCheck(ctx), ownEvents), userID, window.Start, window.End)
 	h.recordCalendarHealth(ctx, userID, err)
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", errCalendarUnavailable, err)
 	}
-	busy = slots.SubtractIntervals(busy, ownEvents)
 	remaining := slots.SubtractIntervals([]slots.Interval{window}, busy)
 	return len(remaining) == 1 && remaining[0] == window, nil
 }

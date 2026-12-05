@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/calnode/calnode/internal/booking"
+	"github.com/calnode/calnode/internal/calendar"
 	"github.com/calnode/calnode/internal/slots"
 )
 
@@ -821,13 +822,13 @@ func (h *Handler) hostAvailabilityForSlots(ctx context.Context, userID, eventTyp
 	// and rejects these slots at commit time).
 	degraded := false
 	if gc := h.getCal(); gc != nil {
-		if gcalBusy, err := gc.FreeBusy(ctx, userID, dateFrom, dateTo.Add(24*time.Hour)); err != nil {
+		if gcalBusy, err := gc.FreeBusy(calendar.WithBusyExclusions(calendar.WithHolidayLocation(ctx, hostLoc), ownEvents), userID, dateFrom, dateTo.Add(24*time.Hour)); err != nil {
 			h.recordCalendarHealth(ctx, userID, err)
 			h.logger.ErrorContext(ctx, "slots: gcal freebusy", "error", err, "host", userID)
 			degraded = true
 		} else {
 			h.recordCalendarHealth(ctx, userID, nil)
-			busy = append(busy, slots.SubtractIntervals(gcalBusy, ownEvents)...)
+			busy = append(busy, gcalBusy...)
 		}
 	}
 

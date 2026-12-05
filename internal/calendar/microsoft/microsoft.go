@@ -335,6 +335,7 @@ func (c *Client) httpClient(ctx context.Context, userID string, checkConflicts, 
 type msFBConn struct {
 	hc         *http.Client
 	calIDs     []string
+	holidays   []string
 	useDefault bool
 }
 
@@ -364,12 +365,20 @@ func (c *Client) freeBusyConnections(ctx context.Context, userID string) ([]msFB
 	// its own query; the single-connection pool would deadlock against an open cursor).
 	var clients []msFBConn
 	for _, d := range data {
-		calIDs, err := calendar.ConflictCalendarIDs(ctx, c.db, providerName, userID, d.accountEmail, d.calID)
+		selected, err := calendar.ConflictCalendars(ctx, c.db, providerName, userID, d.accountEmail, d.calID)
 		if err != nil {
 			return nil, fmt.Errorf("microsoft: resolve conflict calendars: %w", err)
 		}
-		if len(calIDs) == 0 {
+		if len(selected) == 0 {
 			continue // account fully deselected
+		}
+		var calIDs, holidays []string
+		for _, cal := range selected {
+			if cal.Holiday {
+				holidays = append(holidays, cal.ID)
+			} else {
+				calIDs = append(calIDs, cal.ID)
+			}
 		}
 		hc, err := c.buildClient(ctx, userID, d.accessEnc, d.refreshEnc, d.calID, d.expiryStr, d.accountEmail)
 		if err != nil {
@@ -378,7 +387,7 @@ func (c *Client) freeBusyConnections(ctx context.Context, userID string) ([]msFB
 		// Unconfigured accounts fall back to the stored "primary" placeholder id, which is not a
 		// real Graph calendar id — read the default calendar view for those.
 		useDefault := len(calIDs) == 1 && calIDs[0] == d.calID
-		clients = append(clients, msFBConn{hc: hc, calIDs: calIDs, useDefault: useDefault})
+		clients = append(clients, msFBConn{hc: hc, calIDs: calIDs, holidays: holidays, useDefault: useDefault})
 	}
 	return clients, nil
 }

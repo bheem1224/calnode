@@ -7,7 +7,7 @@
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
 	import { t } from '$lib/i18n';
 
-	type Item = { value: string; label: string; keywords?: string; description?: string };
+	type Item = { value: string; label: string; keywords?: string; description?: string; common?: boolean; group?: string };
 
 	let {
 		items,
@@ -36,19 +36,20 @@
 
 	let open = $state(false);
 	let filter = $state('');
+	let showAll = $state(false);
 
 	const selectedLabel = $derived(items.find((i) => i.value === value)?.label ?? '');
 	const filtered = $derived(
 		filter.trim()
 			? items.filter((i) => `${i.label} ${i.description ?? ''} ${i.value} ${i.keywords ?? ''}`.toLowerCase().includes(filter.trim().toLowerCase()))
-			: items
+			: items.filter(i => showAll || i.common !== false || i.value === value)
 	);
 
 	function select(v: string) {
 		value = v;
 		onValueChange?.(v);
 		open = false;
-		filter = '';
+		filter = ''; showAll = false;
 	}
 
 	function onInputKeydown(e: KeyboardEvent) {
@@ -59,7 +60,7 @@
 	}
 </script>
 
-<Popover.Root bind:open onOpenChange={(o) => { if (!o) filter = ''; }}>
+<Popover.Root bind:open onOpenChange={(o) => { if (!o) { filter = ''; showAll = false; } }}>
 	<Popover.Trigger
 		data-slot="combobox-trigger"
 		{id}
@@ -83,12 +84,15 @@
 			{#if filtered.length === 0}
 				<p class="px-2 py-3 text-center text-sm text-muted-foreground">{$t('common.noResults')}</p>
 			{:else}
-				{#each filtered as item (item.value)}
+				{#each filtered as item, index (item.value)}
+					{#if item.group && (index === 0 || filtered[index - 1].group !== item.group)}
+						<p class="px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">{item.group}</p>
+					{/if}
 					<button
 						data-slot="combobox-option"
 						type="button"
 						onclick={() => select(item.value)}
-						class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground"
+						class={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground', item.group && 'min-h-11')}
 					>
 						<CheckIcon class={cn('size-4 shrink-0', value === item.value ? 'opacity-100' : 'opacity-0')} />
 						<span class="min-w-0 break-words">
@@ -99,5 +103,8 @@
 				{/each}
 			{/if}
 		</div>
+		{#if !filter.trim() && !showAll && items.some(i => i.common === false)}
+			<Button type="button" variant="ghost" class="min-h-11 w-full" onclick={() => showAll = true}>{$t('common.combobox.showAll')}</Button>
+		{/if}
 	</Popover.Content>
 </Popover.Root>

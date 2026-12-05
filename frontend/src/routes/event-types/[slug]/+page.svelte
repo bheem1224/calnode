@@ -29,6 +29,7 @@
   import * as Tooltip from "$lib/components/ui/tooltip";
   import { toast } from "svelte-sonner";
   import { saveOnCmdS } from "$lib/save-shortcut";
+  import RescheduleLimit from "$lib/components/event-types/RescheduleLimit.svelte";
   import QuestionsPanel from "$lib/components/event-types/QuestionsPanel.svelte";
   import EmbedPanel from "$lib/components/event-types/EmbedPanel.svelte";
   import BookingPreviewCard from "$lib/components/event-types/BookingPreviewCard.svelte";
@@ -179,6 +180,7 @@
     reply_to: "",
     disable_cancel: false,
     disable_reschedule: false,
+    max_reschedules: 2,
     require_cancel_reason: "optional" as "none" | "optional" | "required" | "both" | "host_only" | "attendee_only",
     allow_reschedule_past: false,
     hide_notes_in_calendar: false,
@@ -782,6 +784,7 @@
         reply_to: et.reply_to ?? "",
         disable_cancel: !!et.disable_cancel,
         disable_reschedule: !!et.disable_reschedule,
+        max_reschedules: et.max_reschedules ?? 2,
         require_cancel_reason: et.require_cancel_reason ?? "optional",
         allow_reschedule_past: !!et.allow_reschedule_past,
         hide_notes_in_calendar: !!et.hide_notes_in_calendar,
@@ -881,6 +884,10 @@
       toast.error(tr("eventTypeEditor.validation.slotInterval"));
       return;
     }
+    if (!Number.isInteger(form.max_reschedules) || form.max_reschedules < 0 || form.max_reschedules > 1000) {
+      toast.error(tr("eventTypeEditor.policies.maxReschedulesValidation"));
+      return;
+    }
     if (form.max_active_bookings < 0) {
       toast.error(tr("eventTypeEditor.validation.maxActive"));
       return;
@@ -951,6 +958,7 @@
         reply_to: form.reply_to.trim(),
         disable_cancel: form.disable_cancel,
         disable_reschedule: form.disable_reschedule,
+        max_reschedules: form.max_reschedules,
         require_cancel_reason: form.require_cancel_reason,
         allow_reschedule_past: form.allow_reschedule_past,
         hide_notes_in_calendar: form.hide_notes_in_calendar,
@@ -2692,6 +2700,7 @@
             </div>
 
             {#if !form.disable_reschedule}
+              <RescheduleLimit bind:value={form.max_reschedules} />
               <div class="flex items-center justify-between gap-4 border-t pt-4">
                 <div>
                   <Label

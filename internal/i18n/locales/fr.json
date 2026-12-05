@@ -1,4 +1,5 @@
 {
+  "reschedule_limit_reached": "Limite de reprogrammation atteinte. Contactez l’organisateur pour convenir d’un autre horaire.",
   "book_by_chat": "Réserver par chat",
   "close": "Fermer",
   "assistant_greeting": "Bonjour ! Dites-moi approximativement quand vous souhaitez nous rencontrer, par exemple « mardi après-midi » ou « la semaine prochaine », et je trouverai un créneau. Vous pouvez aussi utiliser le calendrier.",

@@ -804,6 +804,7 @@ body {
   async function pickDate(ds, y, m, d) {
     pickedDate = new Date(y, m, d);
     pickedSlot = null;
+    timezonePicker.refresh();
     sendPreviewState();
     restoreDefaultHosts();
     renderCal();
@@ -854,6 +855,7 @@ body {
     if (i < 0 || i >= slotsCache.length) return;
     if (slotsCache[i].taken) return; // never bookable, whatever route got us here
     pickedSlot = slotsCache[i];
+    timezonePicker.refresh();
     previewPickedStart = pickedSlot.start;
     sendPreviewState();
     renderHosts(pickedSlot.host_ids);
@@ -1049,89 +1051,20 @@ body {
   const guests=guestField?CalnodeBookingUI.guestControl(I18N):null;
   if(guests)guestField.replaceWith(guests.element);
 
-  // ── Timezone selector (searchable combobox) ─────────────────────────────
-  const allZones = Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : [TZ];
-
-  function resizeTzSelect() {
-    const lbl = $('tz-btn-label');
-    if (lbl) lbl.textContent = TZ.replace(/_/g, ' ');
-  }
-
-  function renderTzList(filter) {
-    const list = $('tz-list');
-    if (!list) return;
-    const q = (filter || '').trim().toLowerCase().replace(/_/g, ' ');
-    const matches = allZones.filter(z => !q || z.toLowerCase().replace(/_/g, ' ').includes(q)).slice(0, 80);
-    list.innerHTML = '';
-    if (matches.length === 0) {
-      const li = document.createElement('li');
-      li.className = 'tz-empty';
-      li.textContent = 'No matching timezones';
-      list.appendChild(li);
-      return;
-    }
-    matches.forEach(z => {
-      const li = document.createElement('li');
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'tz-opt' + (z === TZ ? ' active' : '');
-      btn.textContent = z.replace(/_/g, ' ');
-      btn.addEventListener('click', async () => {
-        TZ = z;
-        $('tz-select').value = z;
-        resizeTzSelect();
-        $('tz-popover').hidden = true;
-        $('tz-btn').setAttribute('aria-expanded', 'false');
-        $('tz-btn').focus();
-        await loadMonthAvailability(navYear, navMonth);
-        if (pickedDate) {
-          const ds = toDateStr(pickedDate.getFullYear(), pickedDate.getMonth(), pickedDate.getDate());
-          await pickDate(ds, pickedDate.getFullYear(), pickedDate.getMonth(), pickedDate.getDate());
-        }
-      });
-      li.appendChild(btn);
-      list.appendChild(li);
-    });
-  }
-
-  function populateTzSelect() {
-    const sel = $('tz-select');
-    allZones.forEach(tz => {
-      const opt = document.createElement('option');
-      opt.value = tz;
-      opt.textContent = tz.replace(/_/g, ' ');
-      if (tz === TZ) opt.selected = true;
-      sel.appendChild(opt);
-    });
-    resizeTzSelect();
-    renderTzList('');
-  }
-
-  $('tz-btn')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const pop = $('tz-popover');
-    const open = pop.hidden;
-    pop.hidden = !open;
-    $('tz-btn').setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open) {
-      const inp = $('tz-search');
-      inp.value = '';
-      renderTzList('');
-      inp.focus();
+  // Shared picker; offsets follow the chosen meeting date, not today's season.
+  function timezoneDate() { return pickedSlot ? new Date(pickedSlot.start) : pickedDate || new Date(); }
+  const timezonePicker = mountTimezonePicker({
+    getZone: () => TZ, getDate: timezoneDate,
+    onChange: async zone => {
+      TZ = zone;
+      await loadMonthAvailability(navYear, navMonth);
+      if (pickedDate) {
+        const ds = toDateStr(pickedDate.getFullYear(), pickedDate.getMonth(), pickedDate.getDate());
+        await pickDate(ds, pickedDate.getFullYear(), pickedDate.getMonth(), pickedDate.getDate());
+      }
     }
   });
-  $('tz-search')?.addEventListener('input', (e) => renderTzList(e.target.value));
-  document.addEventListener('click', (e) => {
-    const pop = $('tz-popover');
-    if (pop && !pop.hidden && !pop.contains(e.target) && e.target !== $('tz-btn')) {
-      pop.hidden = true;
-      $('tz-btn')?.setAttribute('aria-expanded', 'false');
-    }
-  });
-  $('tz-btn')?.closest('.tz-label').addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); $('tz-popover').hidden = true; $('tz-btn').setAttribute('aria-expanded', 'false'); $('tz-btn').focus(); }
-    if (e.key === 'ArrowDown' && e.target === $('tz-search')) { e.preventDefault(); $('tz-list').querySelector('button')?.focus(); }
-  });
+  function populateTzSelect() { timezonePicker.refresh(); }
 
   // ── Init ──────────────────────────────────────────────────────────────────
   let previewSyncVersion = 0;

@@ -94,7 +94,16 @@
   function dayKey(iso) { return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso)); }
   // locale is the resolved server-side locale (this.locale), not the browser's own
   // ([]) — see the matching fix/comment in book.html / internal-docs/i18n-plan.md.
-  function timeLabel(iso, locale, clock) { return new Intl.DateTimeFormat(locale || [], { timeZone: TZ, hour: 'numeric', minute: '2-digit', hour12: clock === '12h' }).format(new Date(iso)); }
+  // Mirrors BookingLogic.formatTime: standalone embeds do not load that module.
+  function timeLabel(iso, locale, clock) {
+    var instant = new Date(iso);
+    var wall = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    var local = wall.format(instant);
+    var ambiguous = [-180, -120, -60, -30, 30, 60, 120, 180].some(function (minutes) {
+      return wall.format(new Date(instant.getTime() + minutes * 60000)) === local;
+    });
+    return new Intl.DateTimeFormat(locale || [], { timeZone: TZ, hour: 'numeric', minute: '2-digit', hour12: clock === '12h', ...(ambiguous ? {timeZoneName:'shortOffset'} : {}) }).format(instant);
+  }
   function clockFormat(i18n) { try { var v = localStorage.getItem('fp-clock-fmt'); if (v === '12h' || v === '24h') return v; } catch (_) {} return t(i18n, 'clock_format') === '12h' ? '12h' : '24h'; }
   function shortDay(iso, locale) { return new Intl.DateTimeFormat(locale || [], { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(iso)); }
   function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }

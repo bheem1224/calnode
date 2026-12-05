@@ -25,6 +25,14 @@ func (s *Service) coalescedBusy(ctx context.Context, user string, from, to time.
 		return s.freeBusy(ctx, user, from, to)
 	}
 	key := user + "\x00" + from.UTC().Format(time.RFC3339Nano) + "\x00" + to.UTC().Format(time.RFC3339Nano)
+	if loc, ok := ctx.Value(holidayLocationKey{}).(*time.Location); ok && loc != nil {
+		key += "\x00" + loc.String()
+	}
+	if own, ok := ctx.Value(busyExclusionsKey{}).([]slots.Interval); ok {
+		for _, iv := range own {
+			key += "\x00" + iv.Start.UTC().Format(time.RFC3339Nano) + "/" + iv.End.UTC().Format(time.RFC3339Nano)
+		}
+	}
 	s.busyMu.Lock()
 	if s.busyCalls == nil {
 		s.busyCalls = map[string]*busyCall{}

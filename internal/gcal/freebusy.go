@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/calnode/calnode/internal/calendar"
 	"github.com/calnode/calnode/internal/providerhttp"
 	"github.com/calnode/calnode/internal/slots"
 )
@@ -30,17 +31,36 @@ type freeBusyResp struct {
 }
 
 func (c *Client) FreeBusy(ctx context.Context, userID string, from, to time.Time) ([]slots.Interval, error) {
+	d, err := c.FreeBusyDetails(ctx, userID, from, to)
+	return d.All(), err
+}
+func (c *Client) FreeBusyDetails(ctx context.Context, userID string, from, to time.Time) (calendar.BusyDetails, error) {
+	var out calendar.BusyDetails
 	conns, err := c.freeBusyConnections(ctx, userID)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	var out []slots.Interval
 	for _, conn := range conns {
-		intervals, err := c.freeBusyForConn(ctx, conn, from, to)
-		if err != nil {
-			return nil, err
+		if len(conn.calIDs) > 0 {
+			iv, err := c.freeBusyForConn(ctx, conn, from, to)
+			if err != nil {
+				return calendar.BusyDetails{}, err
+			}
+			out.Busy = append(out.Busy, iv...)
 		}
-		out = append(out, intervals...)
+		if len(conn.holidays) > 0 {
+			loc, err := calendar.HolidayLocation(ctx, c.db, userID)
+			if err != nil {
+				return calendar.BusyDetails{}, err
+			}
+			for _, id := range conn.holidays {
+				iv, err := c.holidayEvents(ctx, conn.hc, id, from.Add(-48*time.Hour), to.Add(48*time.Hour), loc)
+				if err != nil {
+					return calendar.BusyDetails{}, err
+				}
+				out.Holidays = append(out.Holidays, iv...)
+			}
+		}
 	}
 	return out, nil
 }
@@ -113,11 +133,22 @@ func (c *Client) freeBusyForConn(ctx context.Context, conn fbConn, from, to time
 // Some subscribed calendars (notably holidays) can be listed/read but reject FreeBusy.
 // Read expanded event instances instead, never treating a failed lookup as free time.
 func (c *Client) calendarEventsBusy(ctx context.Context, hc *http.Client, id string, from, to time.Time) ([]slots.Interval, error) {
+	return c.calendarEventsMode(ctx, hc, id, from, to, nil)
+}
+
+func (c *Client) holidayEvents(ctx context.Context, hc *http.Client, id string, from, to time.Time, loc *time.Location) ([]slots.Interval, error) {
+	return c.calendarEventsMode(ctx, hc, id, from, to, loc)
+}
+
+func (c *Client) calendarEventsMode(ctx context.Context, hc *http.Client, id string, from, to time.Time, holiday *time.Location) ([]slots.Interval, error) {
 	out := []slots.Interval{}
 	page := ""
 	seen := map[string]bool{}
 	for {
 		q := url.Values{"timeMin": {from.UTC().Format(time.RFC3339)}, "timeMax": {to.UTC().Format(time.RFC3339)}, "singleEvents": {"true"}, "maxResults": {"2500"}}
+		if holiday != nil {
+			q.Set("fields", "kind,timeZone,nextPageToken,items(status,transparency,start,end)")
+		}
 		if page != "" {
 			q.Set("pageToken", page)
 		}
@@ -133,7 +164,7 @@ func (c *Client) calendarEventsBusy(ctx context.Context, hc *http.Client, id str
 			Kind, TimeZone, NextPageToken string
 			Items                         *[]struct {
 				Status, Transparency string
-				Start, End           struct{ DateTime, Date string }
+				Start, End           struct{ DateTime, Date, TimeZone string }
 			}
 		}
 		if resp.StatusCode != 200 {
@@ -151,7 +182,34 @@ func (c *Client) calendarEventsBusy(ctx context.Context, hc *http.Client, id str
 		}
 		if result.Items != nil {
 			for _, e := range *result.Items {
-				if e.Status == "cancelled" || e.Transparency == "transparent" {
+				if e.Status == "cancelled" || (holiday == nil && e.Transparency == "transparent") {
+					continue
+				}
+				if holiday != nil {
+					var iv slots.Interval
+					var err error
+					if e.Start.Date != "" && e.End.Date != "" {
+						iv, err = calendar.HolidayDates(e.Start.Date, e.End.Date, holiday)
+					} else {
+						start, e1 := time.Parse(time.RFC3339, e.Start.DateTime)
+						end, e2 := time.Parse(time.RFC3339, e.End.DateTime)
+						if e1 != nil || e2 != nil {
+							return nil, fmt.Errorf("gcal: invalid holiday interval")
+						}
+						zone := e.Start.TimeZone
+						if zone == "" {
+							zone = result.TimeZone
+						}
+						source, e3 := calendar.ProviderLocation(zone)
+						if e3 != nil {
+							return nil, e3
+						}
+						iv, err = calendar.HolidayTimes(start, end, source, holiday)
+					}
+					if err != nil {
+						return nil, err
+					}
+					out = append(out, iv)
 					continue
 				}
 				start, err1 := time.Parse(time.RFC3339, e.Start.DateTime)

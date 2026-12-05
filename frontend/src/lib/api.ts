@@ -87,6 +87,7 @@ export type EventType = {
 	reply_to?: string | null;
 	disable_cancel?: boolean;
 	disable_reschedule?: boolean;
+	max_reschedules?: number;
 	require_cancel_reason?: 'none' | 'optional' | 'required' | 'both' | 'host_only' | 'attendee_only';
 	allow_reschedule_past?: boolean;
 	hide_notes_in_calendar?: boolean;
@@ -290,6 +291,7 @@ export type CalendarPick = {
 	writable: boolean; // false for a read-only shared calendar: valid for conflicts, not as a write target
 	check_conflicts: boolean;
 	is_destination: boolean;
+ is_holiday?: boolean;
 };
 
 export type CalendarStatus = {

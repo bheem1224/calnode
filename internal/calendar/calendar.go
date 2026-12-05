@@ -49,8 +49,9 @@ type CalendarInfo struct {
 // CalendarSelection is a CalendarInfo plus the user's per-calendar settings.
 type CalendarSelection struct {
 	CalendarInfo
-	CheckConflicts bool `json:"check_conflicts"` // include in free/busy
-	IsDestination  bool `json:"is_destination"`  // write new events here
+	CheckConflicts bool  `json:"check_conflicts"` // include in free/busy
+	IsDestination  bool  `json:"is_destination"`  // write new events here
+	IsHoliday      *bool `json:"is_holiday"`      // nil on update preserves the saved classification
 }
 
 // Provider is one calendar backend for a connected user. All operations are keyed
@@ -408,7 +409,17 @@ func (s *Service) freeBusy(ctx context.Context, userID string, from, to time.Tim
 			if !managed {
 				defer freeBusyGate.Leave()
 			}
-			iv, err := p.FreeBusy(ctx, userID, from, to)
+			var iv []slots.Interval
+			var err error
+			own, _ := ctx.Value(busyExclusionsKey{}).([]slots.Interval)
+			if detailed, ok := p.(DetailedAvailabilityProvider); ok {
+				var d BusyDetails
+				d, err = detailed.FreeBusyDetails(ctx, userID, from, to)
+				iv = append(slots.SubtractIntervals(d.Busy, own), d.Holidays...)
+			} else {
+				iv, err = p.FreeBusy(ctx, userID, from, to)
+				iv = slots.SubtractIntervals(iv, own)
+			}
 			results <- result{iv, err}
 		}(p)
 	}

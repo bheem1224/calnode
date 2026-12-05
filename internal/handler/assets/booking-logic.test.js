@@ -3,6 +3,34 @@ const test = require('node:test');
 const assert = require('node:assert');
 const B = require('./booking-logic.js');
 
+test('standalone embed labels match hosted pages across timezone transitions', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname,'../embed.js'),'utf8');
+  const start = source.indexOf('  function timeLabel('), end = source.indexOf('  function clockFormat(',start);
+  assert.ok(start > 0 && end > start);
+  const context = require('node:vm').createContext({Intl,Date});
+  require('node:vm').runInContext(source.slice(start,end),context);
+  for(const zone of ['America/Phoenix','America/New_York','Europe/London','Australia/Lord_Howe']) for(const iso of ['2027-11-07T05:30:00Z','2027-11-07T06:30:00Z','2027-10-31T00:30:00Z','2027-07-15T12:00:00Z']) for(const clock of ['12h','24h']) {
+    context.TZ=zone;
+    assert.equal(context.timeLabel(iso,'en-US',clock),B.formatTime(iso,zone,'en-US',clock));
+  }
+});
+
+test('fall-back slots distinguish repeated clock times by offset', () => {
+  const first = B.formatTime('2027-11-07T05:30:00Z', 'America/New_York', 'en-US', '12h');
+  const second = B.formatTime('2027-11-07T06:30:00Z', 'America/New_York', 'en-US', '12h');
+  assert.match(first, /1:30 AM GMT-4/); assert.match(second, /1:30 AM GMT-5/);
+  assert.notEqual(first,second);
+  const london = [B.formatTime('2027-10-31T00:30:00Z','Europe/London','en-GB','24h'), B.formatTime('2027-10-31T01:30:00Z','Europe/London','en-GB','24h')];
+  assert.notEqual(london[0],london[1]);
+  assert.match(london[0],/GMT\+1/); assert.match(london[1],/GMT$/);
+});
+
+test('spring-forward slots skip the missing local hour; Arizona stays fixed', () => {
+  assert.match(B.formatTime('2027-03-14T06:30:00Z','America/New_York','en-US','12h'),/^1:30 AM$/);
+  assert.match(B.formatTime('2027-03-14T07:30:00Z','America/New_York','en-US','12h'),/^3:30 AM$/);
+  assert.equal(B.formatTime('2027-07-15T16:30:00Z','America/Phoenix','en-US','12h'),'9:30 AM');
+});
+
 test('dateKeyFromISO uses the SELECTED tz, not the host/browser tz', () => {
   // 02:00 UTC lands on different calendar days depending on the viewer's timezone.
   const iso = '2026-06-15T02:00:00Z';

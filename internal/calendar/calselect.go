@@ -3,6 +3,7 @@ package calendar
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/calnode/calnode/internal/uid"
@@ -41,10 +42,10 @@ func (s *Service) AccountCalendars(ctx context.Context, userID, provider, accoun
 	}
 
 	// Load saved selections into a map first (single-connection pool: don't hold a cursor).
-	type sel struct{ cc, dest bool }
+	type sel struct{ cc, dest, holiday bool }
 	saved := map[string]sel{}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT calendar_id, check_conflicts, is_destination FROM connection_calendars
+		`SELECT calendar_id, check_conflicts, is_destination, is_holiday FROM connection_calendars
 		 WHERE user_id = ? AND provider = ? AND account_email = ?`, userID, provider, accountEmail)
 	if err != nil {
 		return nil, err
@@ -52,11 +53,12 @@ func (s *Service) AccountCalendars(ctx context.Context, userID, provider, accoun
 	for rows.Next() {
 		var cid string
 		var cc, dest int
-		if err := rows.Scan(&cid, &cc, &dest); err != nil {
+		var holiday bool
+		if err := rows.Scan(&cid, &cc, &dest, &holiday); err != nil {
 			rows.Close() // #nosec G104 -- already returning the scan error; nothing more actionable
 			return nil, err
 		}
-		saved[cid] = sel{cc != 0, dest != 0}
+		saved[cid] = sel{cc != 0, dest != 0, holiday}
 	}
 	rows.Close() // #nosec G104 -- rows already fully consumed above; nothing actionable on close error
 	if err := rows.Err(); err != nil {
@@ -65,10 +67,12 @@ func (s *Service) AccountCalendars(ctx context.Context, userID, provider, accoun
 
 	out := make([]CalendarSelection, 0, len(cals))
 	for _, c := range cals {
-		cs := CalendarSelection{CalendarInfo: c}
+		holiday := false
+		cs := CalendarSelection{CalendarInfo: c, IsHoliday: &holiday}
 		if s2, ok := saved[c.ID]; ok {
 			cs.CheckConflicts = s2.cc
 			cs.IsDestination = s2.dest
+			*cs.IsHoliday = s2.holiday
 		} else {
 			cs.CheckConflicts = c.Primary // sensible default for a never-configured account
 		}
@@ -76,6 +80,8 @@ func (s *Service) AccountCalendars(ctx context.Context, userID, provider, accoun
 	}
 	return out, nil
 }
+
+var ErrInvalidCalendarSelection = errors.New("calendar: invalid calendar selection")
 
 // SetAccountCalendars replaces the saved selection for the connection's account. At most one
 // calendar across the whole user may be the destination (enforced by clearing others first).
@@ -94,6 +100,34 @@ func (s *Service) SetAccountCalendars(ctx context.Context, userID, provider, acc
 	}
 	defer tx.Rollback() //nolint:errcheck
 
+	// An older client omitting is_holiday must not erase a saved holiday flag.
+	sels = append([]CalendarSelection(nil), sels...)
+	seen := map[string]bool{}
+	destinations := 0
+	for i := range sels {
+		c := &sels[i]
+		if c.ID == "" || seen[c.ID] {
+			return ErrInvalidCalendarSelection
+		}
+		seen[c.ID] = true
+		if c.IsHoliday == nil {
+			holiday := false
+			err := tx.QueryRowContext(ctx, `SELECT is_holiday FROM connection_calendars WHERE user_id=? AND provider=? AND account_email=? AND calendar_id=?`, userID, provider, accountEmail, c.ID).Scan(&holiday)
+			if err != nil && err != sql.ErrNoRows {
+				return err
+			}
+			c.IsHoliday = &holiday
+		}
+		if *c.IsHoliday && (c.IsDestination || (provider != "microsoft" && provider != "google")) {
+			return ErrInvalidCalendarSelection
+		}
+		if c.IsDestination {
+			destinations++
+		}
+	}
+	if destinations > 1 {
+		return ErrInvalidCalendarSelection
+	}
 	claimsDest := false
 	for _, c := range sels {
 		if c.IsDestination {
@@ -139,9 +173,9 @@ func (s *Service) SetAccountCalendars(ctx context.Context, userID, provider, acc
 			dest = 1
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO connection_calendars (id, user_id, provider, account_email, calendar_id, name, check_conflicts, is_destination)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			uid.New(), userID, provider, accountEmail, c.ID, c.Name, cc, dest); err != nil {
+			INSERT INTO connection_calendars (id, user_id, provider, account_email, calendar_id, name, check_conflicts, is_destination, is_holiday)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			uid.New(), userID, provider, accountEmail, c.ID, c.Name, cc, dest, *c.IsHoliday); err != nil {
 			return err
 		}
 	}

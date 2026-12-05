@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/calnode/calnode/frontend"
 	"github.com/calnode/calnode/internal/i18n"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
@@ -32,7 +33,10 @@ var bookingDateLogicJS string
 //go:embed assets/booking-ui.js
 var bookingUIJS string
 
-var bookingLogicJS = bookingUIJS + "\n" + bookingDateLogicJS
+//go:embed assets/timezone-picker.js
+var timezonePickerJS string
+
+var bookingLogicJS = bookingUIJS + "\n" + bookingDateLogicJS + "\n" + frontend.TimezoneScript() + "\n" + timezonePickerJS
 
 // Shared chrome partials (consent/tracking/footer) are parsed first so book.html can
 // reference them via {{template "trackingHead" .}} etc. supportedLocales is registered

@@ -6,15 +6,17 @@ import (
 )
 
 var (
-	ErrDoubleBooked        = errors.New("booking: time slot is no longer available")
-	ErrNotFound            = errors.New("booking: not found")
-	ErrAlreadyCancelled    = errors.New("booking: already cancelled")
-	ErrTokenNotFound       = errors.New("booking: manage token not found or expired")
-	ErrBookingLimitReached = errors.New("booking: active booking limit reached for this invitee")
-	ErrEmailThrottled      = errors.New("booking: too many bookings from this email address")
-	ErrFrequencyCapReached = errors.New("booking: event type frequency cap reached")
-	ErrAdHocSlotMismatch   = errors.New("booking: time was not offered by this link")
-	ErrSingleUseTokenGone  = errors.New("booking: single-use booking link has expired or has already been used")
+	ErrDoubleBooked           = errors.New("booking: time slot is no longer available")
+	ErrNotFound               = errors.New("booking: not found")
+	ErrAlreadyCancelled       = errors.New("booking: already cancelled")
+	ErrTokenNotFound          = errors.New("booking: manage token not found or expired")
+	ErrBookingLimitReached    = errors.New("booking: active booking limit reached for this invitee")
+	ErrEmailThrottled         = errors.New("booking: too many bookings from this email address")
+	ErrFrequencyCapReached    = errors.New("booking: event type frequency cap reached")
+	ErrAdHocSlotMismatch      = errors.New("booking: time was not offered by this link")
+	ErrSingleUseTokenGone     = errors.New("booking: single-use booking link has expired or has already been used")
+	ErrRescheduleLimitReached = errors.New("booking: attendee reschedule limit reached; contact the organizer")
+	ErrRescheduleDisabled     = errors.New("booking: attendee rescheduling is disabled")
 	// ErrHostAlreadyAssigned: a reassign targeted a host who already attends the booking
 	// (e.g. a collective's co-host). Moving the primary seat onto them would collapse two
 	// seats into one, which booking_hosts' UNIQUE(booking_id, user_id) rightly refuses.
@@ -60,10 +62,11 @@ type Booking struct {
 	InviteDelivery string
 	// PendingApproval is true when the event type requires manual host confirmation
 	// and the booking has not yet been approved.
-	PendingApproval bool
-	ContactPhone    string
-	Notes           string
-	Guests          []string
+	PendingApproval         bool
+	ContactPhone            string
+	Notes                   string
+	Guests                  []string
+	AttendeeRescheduleCount int
 }
 
 // Attendee is a participant in a booking (the person who made the booking).

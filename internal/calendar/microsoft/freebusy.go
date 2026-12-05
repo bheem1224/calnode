@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/calnode/calnode/internal/calendar"
 	"github.com/calnode/calnode/internal/providerhttp"
 	"github.com/calnode/calnode/internal/slots"
 )
@@ -23,16 +24,20 @@ type graphDateTime struct {
 
 // parse interprets the (offset-less, UTC) Graph dateTime.
 func (g graphDateTime) parse() (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339Nano, g.DateTime); err == nil {
+		return t, nil
+	}
 	return time.Parse("2006-01-02T15:04:05.999999999", g.DateTime)
 }
 
 type calendarViewResp struct {
 	Value []struct {
-		Start          graphDateTime `json:"start"`
-		End            graphDateTime `json:"end"`
-		ShowAs         string        `json:"showAs"`
-		IsCancelled    bool          `json:"isCancelled"`
-		ResponseStatus *struct {
+		Start                 graphDateTime `json:"start"`
+		End                   graphDateTime `json:"end"`
+		ShowAs                string        `json:"showAs"`
+		IsCancelled           bool          `json:"isCancelled"`
+		OriginalStartTimeZone string        `json:"originalStartTimeZone"`
+		ResponseStatus        *struct {
 			Response string `json:"response"`
 		} `json:"responseStatus"`
 	} `json:"value"`
@@ -40,17 +45,36 @@ type calendarViewResp struct {
 }
 
 func (c *Client) FreeBusy(ctx context.Context, userID string, from, to time.Time) ([]slots.Interval, error) {
+	d, err := c.FreeBusyDetails(ctx, userID, from, to)
+	return d.All(), err
+}
+func (c *Client) FreeBusyDetails(ctx context.Context, userID string, from, to time.Time) (calendar.BusyDetails, error) {
+	var out calendar.BusyDetails
 	conns, err := c.freeBusyConnections(ctx, userID)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	var out []slots.Interval
-	for _, fc := range conns {
-		intervals, err := c.freeBusyForConn(ctx, fc, from, to)
-		if err != nil {
-			return nil, err
+	for _, conn := range conns {
+		if len(conn.calIDs) > 0 {
+			iv, err := c.freeBusyForConn(ctx, conn, from, to)
+			if err != nil {
+				return calendar.BusyDetails{}, err
+			}
+			out.Busy = append(out.Busy, iv...)
 		}
-		out = append(out, intervals...)
+		if len(conn.holidays) > 0 {
+			loc, err := calendar.HolidayLocation(ctx, c.db, userID)
+			if err != nil {
+				return calendar.BusyDetails{}, err
+			}
+			for _, id := range conn.holidays {
+				iv, err := c.holidayEvents(ctx, conn.hc, id, from.Add(-48*time.Hour), to.Add(48*time.Hour), loc)
+				if err != nil {
+					return calendar.BusyDetails{}, err
+				}
+				out.Holidays = append(out.Holidays, iv...)
+			}
+		}
 	}
 	return out, nil
 }
@@ -77,12 +101,23 @@ func (c *Client) freeBusyForConn(ctx context.Context, fc msFBConn, from, to time
 // calendarView pages through one calendar-view endpoint (base URL, no query string) and returns
 // its busy intervals in [from, to).
 func (c *Client) calendarView(ctx context.Context, hc *http.Client, base string, from, to time.Time) ([]slots.Interval, error) {
+	return c.calendarViewMode(ctx, hc, base, from, to, nil)
+}
+
+func (c *Client) holidayEvents(ctx context.Context, hc *http.Client, id string, from, to time.Time, loc *time.Location) ([]slots.Interval, error) {
+	return c.calendarViewMode(ctx, hc, c.apiBase+"/me/calendars/"+url.PathEscape(id)+"/calendarView", from, to, loc)
+}
+
+func (c *Client) calendarViewMode(ctx context.Context, hc *http.Client, base string, from, to time.Time, holiday *time.Location) ([]slots.Interval, error) {
 	q := url.Values{}
 	q.Set("startDateTime", from.UTC().Format(time.RFC3339))
 	q.Set("endDateTime", to.UTC().Format(time.RFC3339))
 	// showAs/isCancelled/responseStatus decide whether an entry blocks time at all; see
 	// blocksTime. Graph omits any property not $select-ed, so they must be asked for.
 	q.Set("$select", "start,end,showAs,isCancelled,responseStatus")
+	if holiday != nil {
+		q.Set("$select", "start,end,showAs,isCancelled,responseStatus,originalStartTimeZone")
+	}
 	q.Set("$top", "200")
 	next := base + "?" + q.Encode()
 
@@ -114,21 +149,43 @@ func (c *Client) calendarView(ctx context.Context, hc *http.Client, base string,
 		if derr != nil {
 			return nil, fmt.Errorf("microsoft: calendarView decode: %w", derr)
 		}
+		if holiday != nil && cv.Value == nil {
+			return nil, fmt.Errorf("microsoft: incomplete holiday calendar response")
+		}
 		for _, ev := range cv.Value {
 			response := ""
 			if ev.ResponseStatus != nil {
 				response = ev.ResponseStatus.Response
 			}
-			if !blocksTime(ev.ShowAs, ev.IsCancelled, response) {
+			if (holiday == nil && !blocksTime(ev.ShowAs, ev.IsCancelled, response)) || (holiday != nil && (ev.IsCancelled || strings.EqualFold(response, "declined"))) {
 				continue
 			}
 			s, err1 := ev.Start.parse()
 			e, err2 := ev.End.parse()
 			if err1 != nil || err2 != nil {
+				if holiday != nil {
+					return nil, fmt.Errorf("microsoft: invalid holiday interval")
+				}
 				c.logger.Warn("microsoft: skipping unparseable busy interval", "start", ev.Start.DateTime, "end", ev.End.DateTime)
 				continue
 			}
-			out = append(out, slots.Interval{Start: s.UTC(), End: e.UTC()})
+			if holiday != nil {
+				zone := ev.OriginalStartTimeZone
+				if zone == "" {
+					zone = ev.Start.TimeZone
+				}
+				source, err := calendar.ProviderLocation(zone)
+				if err != nil {
+					return nil, err
+				}
+				iv, err := calendar.HolidayTimes(s, e, source, holiday)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, iv)
+			} else {
+				out = append(out, slots.Interval{Start: s.UTC(), End: e.UTC()})
+			}
 		}
 		next = cv.NextLink
 	}

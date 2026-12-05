@@ -64,6 +64,7 @@ type eventTypeJSON struct {
 	ReplyTo                  *string          `json:"reply_to"`
 	DisableCancel            bool             `json:"disable_cancel"`
 	DisableReschedule        bool             `json:"disable_reschedule"`
+	MaxReschedules           int              `json:"max_reschedules"`
 	RequireCancelReason      string           `json:"require_cancel_reason"`
 	AllowReschedulePast      bool             `json:"allow_reschedule_past"`
 	HideNotesInCalendar      bool             `json:"hide_notes_in_calendar"`
@@ -177,7 +178,7 @@ func scanEventTypeRow(s rowScanner, trailing ...any) (*eventTypeJSON, error) {
 		&subjConf, &subjCancel, &subjResched, &subjRemind,
 		&et.PriceCents, &et.Currency, &et.InviteDelivery, &et.DisplayOrder,
 		&maxPerDay, &maxPerWeek,
-		&disableCancel, &disableResched, &et.RequireCancelReason, &allowReschedPast,
+		&disableCancel, &disableResched, &et.RequireCancelReason, &allowReschedPast, &et.MaxReschedules,
 		&maxPerMonth, &maxPerYear, &maxDurDay, &maxDurWeek,
 		&showFirstSlotOnly, &et.FutureLimitMode, &futureRangeStart, &futureRangeEnd,
 		&calEventTitle, &redirectURL, &replyTo,
@@ -344,7 +345,7 @@ const etColumns = `id, slug, name, description,
 	subj_confirmation, subj_cancellation, subj_reschedule, subj_reminder,
 	price_cents, currency, invite_delivery, display_order,
 	max_per_day, max_per_week,
-	disable_cancel, disable_reschedule, require_cancel_reason, allow_reschedule_past,
+	disable_cancel, disable_reschedule, require_cancel_reason, allow_reschedule_past, max_reschedules,
 	max_per_month, max_per_year, max_duration_per_day, max_duration_per_week,
 	show_first_slot_only, future_limit_mode, future_range_start, future_range_end,
 	calendar_event_title, redirect_url, reply_to,
@@ -451,6 +452,7 @@ func (h *Handler) CreateEventType(w http.ResponseWriter, r *http.Request) {
 		MinNoticeMinutes    *int    `json:"min_notice_minutes"`
 		MaxFutureDays       *int    `json:"max_future_days"`
 		MaxActiveBookings   *int    `json:"max_active_bookings"`
+		MaxReschedules      *int    `json:"max_reschedules"`
 		MaxPerDay           *int    `json:"max_per_day"`
 		MaxPerWeek          *int    `json:"max_per_week"`
 		AllowPhoneCall      *bool   `json:"allow_phone_call"`
@@ -465,6 +467,14 @@ func (h *Handler) CreateEventType(w http.ResponseWriter, r *http.Request) {
 	if req.Slug == "" || req.Name == "" {
 		h.writeError(w, http.StatusBadRequest, "slug and name are required")
 		return
+	}
+	maximumReschedules := 2
+	if req.MaxReschedules != nil {
+		if *req.MaxReschedules < 0 || *req.MaxReschedules > 1000 {
+			h.writeError(w, http.StatusBadRequest, "max_reschedules must be between 0 (unlimited) and 1000")
+			return
+		}
+		maximumReschedules = *req.MaxReschedules
 	}
 	if req.MaxActiveBookings != nil && *req.MaxActiveBookings < 0 {
 		h.writeError(w, http.StatusBadRequest, "max_active_bookings cannot be negative (0 = unlimited)")
@@ -601,13 +611,13 @@ func (h *Handler) CreateEventType(w http.ResponseWriter, r *http.Request) {
 		   routing_mode, buffer_before_minutes, buffer_after_minutes,
 		   min_notice_minutes, max_future_days, max_active_bookings, show_taken_slots, invite_delivery,
 		   msg_confirmation, msg_cancellation, msg_reschedule, msg_reminder, display_order,
-		   max_per_day, max_per_week, is_active, is_public)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   max_per_day, max_per_week, is_active, is_public, max_reschedules)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, user.ID, teamIDArg, req.Slug, req.Name, req.Description,
 		req.DurationMinutes, slotInterval, locType, req.LocationValue, req.AllowPhoneCall != nil && *req.AllowPhoneCall,
 		routingMode, bufBefore, bufAfter, minNotice, maxFuture, maxActive, showTaken, inviteDelivery,
 		defaultMsgConfirmation, defaultMsgCancellation, defaultMsgReschedule, defaultMsgReminder, req.DisplayOrder,
-		maxPerDayVal, maxPerWeekVal, req.IsActive == nil || *req.IsActive, req.IsPublic == nil || *req.IsPublic)
+		maxPerDayVal, maxPerWeekVal, req.IsActive == nil || *req.IsActive, req.IsPublic == nil || *req.IsPublic, maximumReschedules)
 	if err != nil {
 		if db.IsUniqueViolation(err) {
 			h.writeError(w, http.StatusConflict, "slug already in use")
@@ -801,6 +811,7 @@ func (h *Handler) PatchEventType(w http.ResponseWriter, r *http.Request) {
 		ReplyTo                  *string          `json:"reply_to"`
 		DisableCancel            *bool            `json:"disable_cancel"`
 		DisableReschedule        *bool            `json:"disable_reschedule"`
+		MaxReschedules           *int             `json:"max_reschedules"`
 		RequireCancelReason      *string          `json:"require_cancel_reason"`
 		AllowReschedulePast      *bool            `json:"allow_reschedule_past"`
 		HideNotesInCalendar      *bool            `json:"hide_notes_in_calendar"`
@@ -1055,6 +1066,13 @@ func (h *Handler) PatchEventType(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.DisableReschedule != nil {
 		set("disable_reschedule", *req.DisableReschedule)
+	}
+	if req.MaxReschedules != nil {
+		if *req.MaxReschedules < 0 || *req.MaxReschedules > 1000 {
+			h.writeError(w, http.StatusBadRequest, "max_reschedules must be between 0 (unlimited) and 1000")
+			return
+		}
+		set("max_reschedules", *req.MaxReschedules)
 	}
 	if req.RequireCancelReason != nil {
 		switch *req.RequireCancelReason {

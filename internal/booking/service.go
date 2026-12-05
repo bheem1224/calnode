@@ -450,7 +450,7 @@ const bookingColumns = `id, event_type_id, host_id, start_at, end_at, status,
 	       created_at, updated_at,
 	       payment_status, amount_paid_cents, amount_paid_currency, location_type,
 	       confirm_failed, invite_delivery, pending_approval,
-	       COALESCE(contact_phone, ''), COALESCE(notes, ''), COALESCE(guests_json, '[]')`
+	       COALESCE(contact_phone, ''), COALESCE(notes, ''), COALESCE(guests_json, '[]'), attendee_reschedule_count`
 
 // hostBusy reports whether hostID has any non-cancelled booking overlapping
 // [start, end) — the double-booking invariant every write path (Create, Reschedule,
@@ -690,21 +690,56 @@ func leastLoadedHost(ctx context.Context, tx *sql.Tx, eventTypeID string, candid
 // it is cancelled, and ErrDoubleBooked if the new slot overlaps another
 // confirmed booking for the same host.
 func (s *Service) Reschedule(ctx context.Context, bookingID string, newStart, newEnd time.Time) (*Booking, error) {
+	b, _, err := s.RescheduleWithChange(ctx, bookingID, newStart, newEnd)
+	return b, err
+}
+
+// RescheduleWithChange is the authorized host path. Host changes preserve the
+// attendee's remaining quota. Callers must enforce their normal booking RBAC.
+func (s *Service) RescheduleWithChange(ctx context.Context, bookingID string, newStart, newEnd time.Time) (*Booking, bool, error) {
+	return s.reschedule(ctx, bookingID, newStart, newEnd, false)
+}
+
+// RescheduleAttendeeWithChange enforces policy and counts successful moves in
+// the same transaction. No-ops, rejected slots and rolled-back writes don't count.
+func (s *Service) RescheduleAttendeeWithChange(ctx context.Context, bookingID string, newStart, newEnd time.Time) (*Booking, bool, error) {
+	return s.reschedule(ctx, bookingID, newStart, newEnd, true)
+}
+
+func (s *Service) reschedule(ctx context.Context, bookingID string, newStart, newEnd time.Time, attendee bool) (*Booking, bool, error) {
 	startStr := newStart.UTC().Format(time.RFC3339Nano)
 	endStr := newEnd.UTC().Format(time.RFC3339Nano)
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("booking: begin tx: %w", err)
+		return nil, false, fmt.Errorf("booking: begin tx: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck
 
 	b, err := scanBooking(tx.QueryRowContext(ctx, `SELECT `+bookingColumns+` FROM bookings WHERE id = ?`, bookingID))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if b.Status == "cancelled" {
-		return nil, ErrAlreadyCancelled
+		return nil, false, ErrAlreadyCancelled
+	}
+
+	// A retried identical request must not consume quota or trigger notifications.
+	if b.StartAt.Equal(newStart) && b.EndAt.Equal(newEnd) {
+		return b, false, nil
+	}
+	if attendee {
+		var maximum int
+		var disabled bool
+		if err := tx.QueryRowContext(ctx, `SELECT max_reschedules, disable_reschedule FROM event_types WHERE id = ?`, b.EventTypeID).Scan(&maximum, &disabled); err != nil {
+			return nil, false, fmt.Errorf("booking: load reschedule policy: %w", err)
+		}
+		if disabled {
+			return nil, false, ErrRescheduleDisabled
+		}
+		if maximum > 0 && b.AttendeeRescheduleCount >= maximum {
+			return nil, false, ErrRescheduleLimitReached
+		}
 	}
 
 	// Every host on this booking keeps their seat through a reschedule, so each
@@ -712,14 +747,14 @@ func (s *Service) Reschedule(ctx context.Context, bookingID string, newStart, ne
 	// fully before the per-host overlap queries (single-connection pool).
 	hostRows, err := tx.QueryContext(ctx, `SELECT user_id FROM booking_hosts WHERE booking_id = ?`, bookingID)
 	if err != nil {
-		return nil, fmt.Errorf("booking: reschedule hosts: %w", err)
+		return nil, false, fmt.Errorf("booking: reschedule hosts: %w", err)
 	}
 	var hostIDs []string
 	for hostRows.Next() {
 		var u string
 		if err := hostRows.Scan(&u); err != nil {
 			hostRows.Close() // #nosec G104 -- already returning the scan error; nothing more actionable
-			return nil, fmt.Errorf("booking: reschedule hosts scan: %w", err)
+			return nil, false, fmt.Errorf("booking: reschedule hosts scan: %w", err)
 		}
 		hostIDs = append(hostIDs, u)
 	}
@@ -730,10 +765,10 @@ func (s *Service) Reschedule(ctx context.Context, bookingID string, newStart, ne
 	for _, hid := range hostIDs {
 		busy, err := hostBusy(ctx, tx, hid, startStr, endStr, bookingID)
 		if err != nil {
-			return nil, fmt.Errorf("booking: reschedule overlap: %w", err)
+			return nil, false, fmt.Errorf("booking: reschedule overlap: %w", err)
 		}
 		if busy {
-			return nil, ErrDoubleBooked
+			return nil, false, ErrDoubleBooked
 		}
 	}
 
@@ -742,29 +777,32 @@ func (s *Service) Reschedule(ctx context.Context, bookingID string, newStart, ne
 		StartAt:     newStart,
 		EndAt:       newEnd,
 	}, bookingID); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE bookings SET start_at = ?, end_at = ?, updated_at = ? WHERE id = ?`,
-		startStr, endStr, now, bookingID); err != nil {
+		UPDATE bookings SET start_at = ?, end_at = ?, updated_at = ?, attendee_reschedule_count = attendee_reschedule_count + ? WHERE id = ?`,
+		startStr, endStr, now, attendee, bookingID); err != nil {
 		if db.IsUniqueViolation(err) {
-			return nil, ErrDoubleBooked
+			return nil, false, ErrDoubleBooked
 		}
-		return nil, fmt.Errorf("booking: reschedule update: %w", err)
+		return nil, false, fmt.Errorf("booking: reschedule update: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("booking: reschedule commit: %w", err)
+		return nil, false, fmt.Errorf("booking: reschedule commit: %w", err)
 	}
 
+	if attendee {
+		b.AttendeeRescheduleCount++
+	}
 	b.StartAt = newStart.UTC()
 	b.EndAt = newEnd.UTC()
 	if t, err := time.Parse(time.RFC3339Nano, now); err == nil {
 		b.UpdatedAt = t
 	}
-	return b, nil
+	return b, true, nil
 }
 
 // ReassignHost moves a booking to a different host inside a transaction,
@@ -935,7 +973,7 @@ func scanBooking(s scanner) (*Booking, error) {
 		&createdStr, &updatedStr,
 		&b.PaymentStatus, &b.AmountPaidCents, &b.AmountPaidCurrency, &b.LocationType,
 		&confirmFailed, &b.InviteDelivery, &pendingApproval,
-		&b.ContactPhone, &b.Notes, &guestsRaw,
+		&b.ContactPhone, &b.Notes, &guestsRaw, &b.AttendeeRescheduleCount,
 	)
 	if err == sql.ErrNoRows {
 		return nil, ErrNotFound

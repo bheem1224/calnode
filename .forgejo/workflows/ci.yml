@@ -41,6 +41,9 @@ jobs:
         working-directory: frontend
         run: pnpm build
 
+      - name: Shared timezone catalog regression tests
+        run: node --test frontend/scripts/timezones.test.mjs internal/handler/assets/booking-logic.test.js
+
       - name: Install the browser for visual tests
         working-directory: frontend
         run: pnpm exec playwright install --with-deps chromium

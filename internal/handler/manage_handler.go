@@ -44,19 +44,20 @@ type managePageData struct {
 	// MinNoticeLabel is the translated minimum-notice duration ("4 hours") of the event
 	// type being rescheduled, or "" when it sets none. Reschedule goes through the same
 	// /slots endpoint as booking, so the same policy hides the same nearest times (#20).
-	MinNoticeLabel      string
-	DurationLabel       string
-	LocationLabel       string
-	PriceLabel          string // empty on manage → the eventMeta partial omits the price row
-	MaxFutureDays       int
-	DurationMinutes     int
-	CurrentStartISO     string // RFC3339 for JS
-	OrganizerTZ         string
-	Status              string // "confirmed" or "cancelled"
-	TokenInvalid        bool   // token not found or expired
-	CanCancel           bool
-	CanReschedule       bool
-	RequireCancelReason string // "none", "optional", "required"
+	MinNoticeLabel         string
+	DurationLabel          string
+	LocationLabel          string
+	PriceLabel             string // empty on manage → the eventMeta partial omits the price row
+	MaxFutureDays          int
+	DurationMinutes        int
+	CurrentStartISO        string // RFC3339 for JS
+	OrganizerTZ            string
+	Status                 string // "confirmed" or "cancelled"
+	TokenInvalid           bool   // token not found or expired
+	CanCancel              bool
+	CanReschedule          bool
+	RescheduleLimitReached bool
+	RequireCancelReason    string // "none", "optional", "required"
 	// Tracking
 	HeadHTML         template.HTML
 	DataLayerEnabled bool
@@ -102,17 +103,17 @@ func (h *Handler) ManagePage(w http.ResponseWriter, r *http.Request) {
 
 	var etName, etSlug, eventDescription, locType, locValue, requireCancelReason string
 	var durMins, maxDays, minNotice int
-	var disableCancel, disableReschedule, allowReschedulePast int
+	var disableCancel, disableReschedule, allowReschedulePast, maximumReschedules int
 	var hostName, accentColor string
 	if err := h.db.QueryRowContext(r.Context(), `
 		SELECT et.name, et.slug, COALESCE(et.description,''), et.duration_minutes, et.max_future_days, et.min_notice_minutes,
 		       et.location_type, COALESCE(et.location_value,''),
-		       et.disable_cancel, et.disable_reschedule, et.require_cancel_reason, et.allow_reschedule_past,
+		       et.disable_cancel, et.disable_reschedule, et.require_cancel_reason, et.allow_reschedule_past, et.max_reschedules,
 		       u.name, u.booking_accent
 		FROM event_types et JOIN users u ON u.id = et.user_id
 		WHERE et.id = ?`, b.EventTypeID).
 		Scan(&etName, &etSlug, &eventDescription, &durMins, &maxDays, &minNotice, &locType, &locValue,
-			&disableCancel, &disableReschedule, &requireCancelReason, &allowReschedulePast,
+			&disableCancel, &disableReschedule, &requireCancelReason, &allowReschedulePast, &maximumReschedules,
 			&hostName, &accentColor); err != nil {
 		h.logger.ErrorContext(r.Context(), "manage page: load event type", "error", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
@@ -157,29 +158,30 @@ func (h *Handler) ManagePage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := managePageData{
-		AccentColor:         accentColor,
-		AccentForeground:    accentForeground(accentColor),
-		Token:               token,
-		BookingID:           b.ID,
-		EventTypeName:       etName,
-		EventDescription:    eventDescription,
-		CalendarLocation:    locValue,
-		EventTypeSlug:       etSlug,
-		HostName:            hostName,
-		HostInitial:         hostInitial,
-		AvatarURL:           avatarURL,
-		SoleHostName:        soleHost,
-		MinNoticeLabel:      noticeLabel(minNotice, loc),
-		DurationLabel:       durationLabel(durMins, loc),
-		LocationLabel:       locationLabel(locType, locValue, loc),
-		MaxFutureDays:       maxDays,
-		DurationMinutes:     durMins,
-		CurrentStartISO:     b.StartAt.UTC().Format(time.RFC3339),
-		OrganizerTZ:         orgTZ,
-		Status:              b.Status,
-		CanCancel:           disableCancel == 0,
-		CanReschedule:       disableReschedule == 0 && (allowReschedulePast == 1 || !b.StartAt.Before(bookingNow().UTC())),
-		RequireCancelReason: requireCancelReason,
+		AccentColor:            accentColor,
+		AccentForeground:       accentForeground(accentColor),
+		Token:                  token,
+		BookingID:              b.ID,
+		EventTypeName:          etName,
+		EventDescription:       eventDescription,
+		CalendarLocation:       locValue,
+		EventTypeSlug:          etSlug,
+		HostName:               hostName,
+		HostInitial:            hostInitial,
+		AvatarURL:              avatarURL,
+		SoleHostName:           soleHost,
+		MinNoticeLabel:         noticeLabel(minNotice, loc),
+		DurationLabel:          durationLabel(durMins, loc),
+		LocationLabel:          locationLabel(locType, locValue, loc),
+		MaxFutureDays:          maxDays,
+		DurationMinutes:        durMins,
+		CurrentStartISO:        b.StartAt.UTC().Format(time.RFC3339),
+		OrganizerTZ:            orgTZ,
+		Status:                 b.Status,
+		CanCancel:              disableCancel == 0,
+		RescheduleLimitReached: maximumReschedules > 0 && b.AttendeeRescheduleCount >= maximumReschedules,
+		CanReschedule:          (maximumReschedules == 0 || b.AttendeeRescheduleCount < maximumReschedules) && disableReschedule == 0 && (allowReschedulePast == 1 || !b.StartAt.Before(bookingNow().UTC())),
+		RequireCancelReason:    requireCancelReason,
 	}
 	h.renderManage(w, r, data, loc)
 }
@@ -238,8 +240,13 @@ func (h *Handler) ManageSlots(w http.ResponseWriter, r *http.Request) {
 	}
 	var slug string
 	var disabled, allowPast bool
-	if err := h.db.QueryRowContext(r.Context(), `SELECT slug, disable_reschedule, allow_reschedule_past FROM event_types WHERE id = ?`, b.EventTypeID).Scan(&slug, &disabled, &allowPast); err != nil {
+	var maximum int
+	if err := h.db.QueryRowContext(r.Context(), `SELECT slug, disable_reschedule, allow_reschedule_past, max_reschedules FROM event_types WHERE id = ?`, b.EventTypeID).Scan(&slug, &disabled, &allowPast, &maximum); err != nil {
 		h.writeError(w, http.StatusNotFound, "event type not found")
+		return
+	}
+	if maximum > 0 && b.AttendeeRescheduleCount >= maximum {
+		h.writeError(w, http.StatusForbidden, "reschedule limit reached; contact the organizer")
 		return
 	}
 	if b.Status == "cancelled" || disabled || (!allowPast && b.StartAt.Before(bookingNow().UTC())) {
@@ -313,17 +320,23 @@ func (h *Handler) RescheduleByToken(w http.ResponseWriter, r *http.Request) {
 	previousEnd := b.EndAt
 	newEnd := booking.RescheduledEnd(b.StartAt, b.EndAt, newStart, durMins)
 
-	if err := h.validateRescheduleTime(r.Context(), b.ID, b.EventTypeID, b.HostID, newStart, newEnd); err != nil {
-		if errors.Is(err, errSlotUnavailable) {
-			h.writeError(w, http.StatusConflict, "that time slot is no longer available")
+	if !b.StartAt.Equal(newStart) || !b.EndAt.Equal(newEnd) {
+		if err := h.validateRescheduleTime(r.Context(), b.ID, b.EventTypeID, b.HostID, newStart, newEnd); err != nil {
+			if errors.Is(err, errSlotUnavailable) {
+				h.writeError(w, http.StatusConflict, "that time slot is no longer available")
+				return
+			}
+			h.logger.ErrorContext(r.Context(), "reschedule: validate time", "error", err)
+			h.writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-		h.logger.ErrorContext(r.Context(), "reschedule: validate time", "error", err)
-		h.writeError(w, http.StatusInternalServerError, "internal error")
-		return
 	}
 
-	updated, err := h.bookingSvc.Reschedule(r.Context(), b.ID, newStart, newEnd)
+	updated, changed, err := h.bookingSvc.RescheduleAttendeeWithChange(r.Context(), b.ID, newStart, newEnd)
+	if errors.Is(err, booking.ErrRescheduleLimitReached) || errors.Is(err, booking.ErrRescheduleDisabled) {
+		h.writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
 	if errors.Is(err, booking.ErrDoubleBooked) {
 		h.writeError(w, http.StatusConflict, "that time slot is no longer available")
 		return
@@ -347,6 +360,11 @@ func (h *Handler) RescheduleByToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := toBookingJSON(updated)
+	if !changed {
+		response.ManageURL = h.publicURL() + "/manage/" + token
+		h.writeJSON(w, http.StatusOK, response)
+		return
+	}
 	rotated, err := h.bookingSvc.RotateManageToken(r.Context(), updated.ID)
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "reschedule: rotate manage token", "error", err)

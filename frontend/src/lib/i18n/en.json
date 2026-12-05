@@ -44,7 +44,8 @@
 			"sameDay": "Same day"
 		},
 		"combobox": {
-			"searchPlaceholder": "Search…"
+			"searchPlaceholder": "Search…",
+			"showAll": "All timezones"
 		},
 		"copyClipboardError": "Could not copy to clipboard",
 		"copyManualHint": "Could not copy. Select the URL and copy it manually.",
@@ -340,6 +341,12 @@
 		"loadingCalendars": "Loading calendars…",
 		"noCalendars": "No calendars found for this account.",
 		"picker": {
+      "checkForConflicts": "Check for conflicts",
+      "bookingTarget": "Add bookings here",
+      "holiday": "Use as holiday calendar",
+      "holidayHint": "When conflict checking is on, every date in this calendar is blocked, including events marked free.",
+      "holidayAria": "Use {name} as a holiday calendar",
+      "holidayBadge": "Holidays",
 			"instructions": "Tick the calendars to check for conflicts, and choose the one bookings are written into (select it again to clear the choice).",
 			"check": "Check",
 			"destination": "Destination",
@@ -1653,6 +1660,9 @@
 			"title": "Reschedule & cancel",
 			"disableCancel": "Disable cancelling",
 			"disableCancelHint": "Hide the cancel option on the invitee manage page.",
+			"maxReschedules": "Attendee reschedule limit",
+			"maxReschedulesHint": "0 = unlimited. Authorized hosts can reschedule without using this allowance.",
+			"maxReschedulesValidation": "Reschedule limit must be a whole number from 0 to 1000.",
 			"disableReschedule": "Disable rescheduling",
 			"disableRescheduleHint": "Hide the reschedule option on the invitee manage page.",
 			"cancelReason": "Require cancellation reason",

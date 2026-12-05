@@ -44,7 +44,8 @@
 			"sameDay": "Le même jour"
 		},
 		"combobox": {
-			"searchPlaceholder": "Rechercher…"
+			"searchPlaceholder": "Rechercher…",
+			"showAll": "Tous les fuseaux horaires"
 		},
 		"copyClipboardError": "Impossible de copier dans le presse-papiers",
 		"copyManualHint": "Impossible de copier. Sélectionnez l'URL et copiez-la manuellement.",
@@ -340,6 +341,12 @@
 		"loadingCalendars": "Chargement des calendriers…",
 		"noCalendars": "Aucun calendrier trouvé pour ce compte.",
 		"picker": {
+      "checkForConflicts": "Vérifier les conflits",
+      "bookingTarget": "Ajouter les réservations ici",
+      "holiday": "Utiliser comme calendrier des jours fériés",
+      "holidayHint": "Si la vérification des conflits est activée, chaque date de ce calendrier est bloquée, même si les événements sont marqués comme libres.",
+      "holidayAria": "Utiliser {name} comme calendrier des jours fériés",
+      "holidayBadge": "Jours fériés",
 			"instructions": "Cochez les calendriers à vérifier pour les conflits, et choisissez celui dans lequel les réservations sont écrites (sélectionnez-le à nouveau pour effacer le choix).",
 			"check": "Vérifier",
 			"destination": "Destination",
@@ -1653,6 +1660,9 @@
 			"title": "Reprogrammation et annulation",
 			"disableCancel": "Désactiver l'annulation",
 			"disableCancelHint": "Masque l'option d'annulation sur la page de gestion de l'invité.",
+			"maxReschedules": "Limite de reprogrammation des invités",
+			"maxReschedulesHint": "0 = illimité. Les hôtes autorisés peuvent reprogrammer sans utiliser ce quota.",
+			"maxReschedulesValidation": "La limite doit être un entier compris entre 0 et 1000.",
 			"disableReschedule": "Désactiver la reprogrammation",
 			"disableRescheduleHint": "Masque l'option de reprogrammation sur la page de gestion de l'invité.",
 			"cancelReason": "Exiger un motif d'annulation",

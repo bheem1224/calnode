@@ -377,9 +377,9 @@ func (h *Handler) validateRescheduleTime(ctx context.Context, bookingID, eventTy
 	et.ID = eventTypeID
 	var rangeStart, rangeEnd sql.NullString
 	if err := h.db.QueryRowContext(ctx, `
-		SELECT et.min_notice_minutes, et.max_future_days, et.future_limit_mode, et.future_range_start, et.future_range_end, COALESCE(u.iana_timezone, 'UTC')
+		SELECT et.min_notice_minutes, et.max_future_days, et.future_limit_mode, et.future_range_start, et.future_range_end, COALESCE(u.iana_timezone, 'UTC'), et.buffer_before_minutes, et.buffer_after_minutes
 		FROM event_types et LEFT JOIN users u ON u.id = et.user_id WHERE et.id = ?`, eventTypeID).
-		Scan(&et.MinNoticeMinutes, &et.MaxFutureDays, &et.FutureLimitMode, &rangeStart, &rangeEnd, &et.OwnerTimezone); err != nil {
+		Scan(&et.MinNoticeMinutes, &et.MaxFutureDays, &et.FutureLimitMode, &rangeStart, &rangeEnd, &et.OwnerTimezone, &et.BufferBeforeMinutes, &et.BufferAfterMinutes); err != nil {
 		return fmt.Errorf("load event type constraints: %w", err)
 	}
 	et.FutureRangeStart = rangeStart.String
@@ -390,7 +390,11 @@ func (h *Handler) validateRescheduleTime(ctx context.Context, bookingID, eventTy
 		return err
 	}
 	// Every assigned host keeps their seat when a booking is moved.
-	return h.validateBookingTime(ctx, &et, "fixed", hostIDs, nil, newStart, newEnd)
+	if err := h.validateBookingTime(ctx, &et, "fixed", hostIDs, nil, newStart, newEnd); err != nil {
+		return err
+	}
+	_, _, err = h.calendarFreeHosts(ctx, &et, hostIDs, nil, nil, newStart, newEnd)
+	return err
 }
 
 func (h *Handler) assignedBookingHostIDs(ctx context.Context, bookingID, fallbackHostID string) ([]string, error) {
@@ -727,25 +731,26 @@ type attendeeJSON struct {
 }
 
 type bookingJSON struct {
-	ManageURL          string `json:"manage_url,omitempty"`
-	ID                 string `json:"id"`
-	EventTypeID        string `json:"event_type_id"`
-	SingleUseLinkID    string `json:"single_use_link_id,omitempty"`
-	EventTypeSlug      string `json:"event_type_slug,omitempty"`
-	HostID             string `json:"host_id"`
-	HostName           string `json:"host_name,omitempty"` // set in the admin "All bookings" view
-	StartAt            string `json:"start_at"`
-	EndAt              string `json:"end_at"`
-	Status             string `json:"status"`
-	PendingApproval    bool   `json:"pending_approval,omitempty"`
-	CancellationReason string `json:"cancellation_reason,omitempty"`
-	LocationValue      string `json:"location_value,omitempty"`
-	LocationType       string `json:"location_type,omitempty"`
-	CreatedAt          string `json:"created_at"`
-	UpdatedAt          string `json:"updated_at"`
-	PaymentStatus      string `json:"payment_status,omitempty" jsonschema:"payment state for paid event types: paid, refunded, or pending; absent for free bookings"`
-	AmountPaidCents    int    `json:"amount_paid_cents,omitempty" jsonschema:"amount charged in minor units (e.g. cents); absent for free bookings"`
-	AmountPaidCurrency string `json:"amount_paid_currency,omitempty" jsonschema:"ISO 4217 currency of the charge (lowercase)"`
+	AttendeeRescheduleCount int    `json:"attendee_reschedule_count"`
+	ManageURL               string `json:"manage_url,omitempty"`
+	ID                      string `json:"id"`
+	EventTypeID             string `json:"event_type_id"`
+	SingleUseLinkID         string `json:"single_use_link_id,omitempty"`
+	EventTypeSlug           string `json:"event_type_slug,omitempty"`
+	HostID                  string `json:"host_id"`
+	HostName                string `json:"host_name,omitempty"` // set in the admin "All bookings" view
+	StartAt                 string `json:"start_at"`
+	EndAt                   string `json:"end_at"`
+	Status                  string `json:"status"`
+	PendingApproval         bool   `json:"pending_approval,omitempty"`
+	CancellationReason      string `json:"cancellation_reason,omitempty"`
+	LocationValue           string `json:"location_value,omitempty"`
+	LocationType            string `json:"location_type,omitempty"`
+	CreatedAt               string `json:"created_at"`
+	UpdatedAt               string `json:"updated_at"`
+	PaymentStatus           string `json:"payment_status,omitempty" jsonschema:"payment state for paid event types: paid, refunded, or pending; absent for free bookings"`
+	AmountPaidCents         int    `json:"amount_paid_cents,omitempty" jsonschema:"amount charged in minor units (e.g. cents); absent for free bookings"`
+	AmountPaidCurrency      string `json:"amount_paid_currency,omitempty" jsonschema:"ISO 4217 currency of the charge (lowercase)"`
 	// ConfirmFailed flags a booking whose initial confirmation email failed after
 	// retry — operator-visible so a lost confirmation can be followed up manually.
 	ConfirmFailed bool `json:"confirm_failed,omitempty"`
@@ -773,22 +778,23 @@ type hostBrief struct {
 
 func toBookingJSON(b *booking.Booking) bookingJSON {
 	j := bookingJSON{
-		ID:                 b.ID,
-		EventTypeID:        b.EventTypeID,
-		HostID:             b.HostID,
-		StartAt:            b.StartAt.UTC().Format(time.RFC3339),
-		EndAt:              b.EndAt.UTC().Format(time.RFC3339),
-		Status:             b.Status,
-		PendingApproval:    b.PendingApproval,
-		CancellationReason: b.CancellationReason,
-		LocationValue:      b.LocationValue,
-		LocationType:       b.LocationType,
-		CreatedAt:          b.CreatedAt.UTC().Format(time.RFC3339),
-		UpdatedAt:          b.UpdatedAt.UTC().Format(time.RFC3339),
-		InviteDelivery:     b.InviteDelivery,
-		ContactPhone:       b.ContactPhone,
-		Notes:              b.Notes,
-		Guests:             b.Guests,
+		AttendeeRescheduleCount: b.AttendeeRescheduleCount,
+		ID:                      b.ID,
+		EventTypeID:             b.EventTypeID,
+		HostID:                  b.HostID,
+		StartAt:                 b.StartAt.UTC().Format(time.RFC3339),
+		EndAt:                   b.EndAt.UTC().Format(time.RFC3339),
+		Status:                  b.Status,
+		PendingApproval:         b.PendingApproval,
+		CancellationReason:      b.CancellationReason,
+		LocationValue:           b.LocationValue,
+		LocationType:            b.LocationType,
+		CreatedAt:               b.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt:               b.UpdatedAt.UTC().Format(time.RFC3339),
+		InviteDelivery:          b.InviteDelivery,
+		ContactPhone:            b.ContactPhone,
+		Notes:                   b.Notes,
+		Guests:                  b.Guests,
 	}
 	if j.Status == "confirmed" && b.PendingApproval {
 		j.Status = "pending"

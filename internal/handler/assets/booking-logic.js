@@ -67,10 +67,19 @@
 
   // formatTime — "1:30 PM" in the selected tz.
   function formatTime(iso, tz, locale, clockFormat) {
+    // A fall-back hour can contain two different instants with the same clock
+    // label. Include the UTC offset only for those ambiguous slots.
+    var instant = new Date(iso);
+    var wall = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    var local = wall.format(instant);
+    var ambiguous = [-180, -120, -60, -30, 30, 60, 120, 180].some(function (minutes) {
+      return wall.format(new Date(instant.getTime() + minutes * 60000)) === local;
+    });
     return new Intl.DateTimeFormat(locale || [], {
       timeZone: tz, hour: 'numeric', minute: '2-digit',
+      ...(ambiguous ? { timeZoneName: 'shortOffset' } : {}),
       ...(clockFormat === '12h' || clockFormat === '24h' ? { hour12: clockFormat === '12h' } : {})
-    }).format(new Date(iso));
+    }).format(instant);
   }
 
   // formatDay — a date label in the selected tz. style 'short' → "Mon, Jan 15"; 'long' →

@@ -143,11 +143,19 @@ body {
     {{template "eventMeta" .}}
     {{if and (not .TokenInvalid) (ne .Status "cancelled")}}
     <p class="tz-label">
-      <span class="tz-caption">{{call .T "times_shown_in"}}</span>
+      <span id="tz-caption" class="tz-caption">{{call .T "times_shown_in"}}</span>
       <span class="tz-wrapper">
-        <select id="tz-select" aria-label="{{call .T "timezone_aria"}}"></select>
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        <select id="tz-select" aria-label="{{call .T "timezone_aria"}}" style="display:none"></select>
+        <button type="button" id="tz-btn" class="tz-btn" aria-labelledby="tz-caption tz-btn-label" aria-haspopup="dialog" aria-controls="tz-popover" aria-expanded="false">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          <span id="tz-btn-label"></span>
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
       </span>
+      <div id="tz-popover" class="tz-popover" role="dialog" aria-label="{{call .T "timezone_aria"}}" hidden>
+        <input type="search" id="tz-search" class="tz-search" placeholder="Search timezone..." autocomplete="off">
+        <ul id="tz-list" class="tz-list"></ul>
+      </div>
       <span id="tz-sizer" aria-hidden="true"></span>
     </p>
     {{end}}
@@ -181,6 +189,7 @@ body {
     <div id="main-view">
       <p class="scheduled-label">{{call .T "scheduled_for"}}</p>
       <p class="scheduled-time" id="current-time"></p>
+      {{if .RescheduleLimitReached}}<p class="field-hint">{{call .T "reschedule_limit_reached"}}</p>{{end}}
       {{if .CanReschedule}}<button class="btn-primary" id="reschedule-btn">{{call .T "reschedule"}}</button>{{end}}
       {{if .CanCancel}}<button class="btn-secondary" id="cancel-btn">{{call .T "cancel_booking"}}</button>{{end}}
     </div>
@@ -525,6 +534,7 @@ body {
   async function pickDate(ds, y, m, d) {
     pickedDate = new Date(y, m, d);
     pickedSlot = null;
+    timezonePicker.refresh();
     renderCal();
     setRStep('slots'); // mobile: advance from the calendar to the times
     $('slots-date').textContent = fmtDate(pickedDate);
@@ -567,6 +577,7 @@ body {
     if (i < 0 || i >= slotsCache.length) return;
     if (slotsCache[i].taken) return; // never bookable, whatever route got us here
     pickedSlot = slotsCache[i];
+    timezonePicker.refresh();
     $('prev-time').textContent = fmtDatetime(CURRENT_ISO);
     $('new-time').textContent = fmtDate(pickedDate) + ' · ' + fmtTime(pickedSlot.start);
     $('reschedule-error').textContent = '';
@@ -682,52 +693,25 @@ body {
     }
   });
 
-  // ── Timezone selector ───────────────────────────────────────────────────────
-  function resizeTzSelect() {
-    const sel = $('tz-select'); if (!sel) return;
-    const sizer = $('tz-sizer');
-    sizer.style.font = getComputedStyle(sel).font;
-    sizer.textContent = sel.options[sel.selectedIndex]?.text || '';
-    sel.style.width = Math.ceil(sizer.getBoundingClientRect().width) + 4 + 'px';
-  }
-  function populateTzSelect() {
-    const sel = $('tz-select'); if (!sel) return;
-    const zones = Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : [TZ];
-    const groups = {};
-    zones.forEach(tz => { const region = tz.includes('/') ? tz.split('/')[0] : 'Other'; (groups[region] = groups[region] || []).push(tz); });
-    Object.keys(groups).sort().forEach(region => {
-      const og = document.createElement('optgroup'); og.label = region;
-      groups[region].forEach(tz => {
-        const opt = document.createElement('option');
-        opt.value = tz; opt.textContent = tz.replace(/_/g, ' ');
-        if (tz === TZ) opt.selected = true;
-        og.appendChild(opt);
-      });
-      sel.appendChild(og);
-    });
-    resizeTzSelect();
-  }
-  const tzSel = $('tz-select');
-  if (tzSel) {
-    tzSel.addEventListener('change', async e => {
-      TZ = e.target.value;
-      resizeTzSelect();
+  const timezonePicker = mountTimezonePicker({
+    getZone: () => TZ,
+    getDate: () => pickedSlot ? new Date(pickedSlot.start) : pickedDate || new Date(CURRENT_ISO),
+    onChange: async zone => {
+      TZ = zone;
       $('current-time').textContent = fmtDatetime(CURRENT_ISO);
       if (pickedSlot) {
         $('prev-time').textContent = fmtDatetime(CURRENT_ISO);
         $('new-time').textContent = fmtDate(pickedDate) + ' · ' + fmtTime(pickedSlot.start);
       }
-      // If the picker is open, rebuild the day cache for the new tz, then re-render.
       if (!$('reschedule-view').classList.contains('hidden')) {
         await loadMonthAvailability(navYear, navMonth);
         if (pickedDate) {
           const ds = toDateStr(pickedDate.getFullYear(), pickedDate.getMonth(), pickedDate.getDate());
-          pickDate(ds, pickedDate.getFullYear(), pickedDate.getMonth(), pickedDate.getDate());
+          await pickDate(ds, pickedDate.getFullYear(), pickedDate.getMonth(), pickedDate.getDate());
         }
       }
-    });
-    populateTzSelect();
-  }
+    }
+  });
 
 }());
 </script>

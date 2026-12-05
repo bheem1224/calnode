@@ -395,6 +395,10 @@ func (h *Handler) PutConnectionCalendars(w http.ResponseWriter, r *http.Request)
 	}
 	// Account identity, not the volatile {id} path value (see GetConnectionCalendars).
 	if err := svc.SetAccountCalendars(r.Context(), user.ID, req.Provider, req.Account, req.Calendars); err != nil {
+		if errors.Is(err, calendar.ErrInvalidCalendarSelection) {
+			h.writeError(w, http.StatusBadRequest, "invalid calendar selection: holiday calendars cannot be booking destinations")
+			return
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			h.writeError(w, http.StatusNotFound, "calendar connection not found")
 			return

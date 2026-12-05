@@ -1,4 +1,5 @@
 {
+  "reschedule_limit_reached": "Reschedule limit reached. Please contact the organizer to arrange another time.",
   "book_by_chat": "Book by chat",
   "close": "Close",
   "assistant_greeting": "Hi! Tell me roughly when you'd like to meet — e.g. \"Tuesday afternoon\" or \"next week\" — and I'll find a time. You can always use the calendar instead.",

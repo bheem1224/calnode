@@ -641,6 +641,7 @@ func TestDuplicateEventType_handlesEveryEventTypeColumn(t *testing.T) {
 		"disable_reschedule":          true,
 		"require_cancel_reason":       true,
 		"allow_reschedule_past":       true,
+		"max_reschedules":             true,
 		"max_per_month":               true,
 		"max_per_year":                true,
 		"max_duration_per_day":        true,
