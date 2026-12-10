@@ -111,7 +111,7 @@ func (h *Handler) authorizedCall(w http.ResponseWriter, r *http.Request, u AuthU
 			return
 		}
 	}
-	if known && u.ImpersonatorID != "" && name != "StopImpersonation" && (!access.Delegable(access.Full()).Has(p) || p == "profile.update" || p == "integrations.update" || (strings.HasPrefix(p, "webhooks.") && p != "webhooks.read" && p != "webhooks.deliveries")) {
+	if known && u.ImpersonatorID != "" && name != "StopImpersonation" && (!access.Delegable(access.Full()).Has(p) || (p == "profile.update" && name != "PatchMe") || p == "integrations.update" || (strings.HasPrefix(p, "webhooks.") && p != "webhooks.read" && p != "webhooks.deliveries")) {
 		h.writeError(w, 403, "exit impersonation before changing credentials, connections, or security settings")
 		return
 	}

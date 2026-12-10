@@ -243,6 +243,9 @@ func generate(req Request, want Extras) (Result, error) {
 // booked" comparison pass is built. A non-nil belowNotice collects the starts the
 // minimum-notice rule removed, in the same shape.
 func hostsByStart(req Request, p params, applyBusy bool, belowNotice map[time.Time]map[string]bool) (map[time.Time]map[string]bool, error) {
+	if req.Event.OptimizedSlots && len(req.Hosts) > 1 && (req.Event.RoutingMode == "collective" || req.Event.RoutingMode == "round_robin") {
+		return optimizedGroupHostsByStart(req, p, applyBusy, belowNotice)
+	}
 	perStart := make(map[time.Time]map[string]bool)
 
 	for d := p.dateFrom; !d.After(p.dateTo); d = d.AddDate(0, 0, 1) {

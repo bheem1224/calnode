@@ -185,7 +185,31 @@ func (h *Handler) PatchMe(w http.ResponseWriter, r *http.Request) {
 		NotifyHostCancel     *bool   `json:"notify_host_cancel"`
 		NotifyHostReschedule *bool   `json:"notify_host_reschedule"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var raw json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+		h.writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if user.ImpersonatorID != "" {
+		// The shared profile permission also covers credential/security handlers.
+		// Only this endpoint's explicit non-security fields may be edited on
+		// another user's behalf, including when a browser submits its full form.
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+			h.writeError(w, http.StatusBadRequest, "invalid profile")
+			return
+		}
+		for key := range fields {
+			switch key {
+			case "name", "handle", "booking_accent", "timezone", "scheduled_timezone", "timezone_effective_at", "time_format", "week_start", "date_format",
+				"notify_confirmation", "notify_cancellation", "notify_reschedule", "notify_reminder", "notify_host_booking", "notify_host_cancel", "notify_host_reschedule":
+			default:
+				h.writeError(w, http.StatusForbidden, "exit impersonation before changing credentials, connections, or security settings")
+				return
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
 		h.writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
@@ -371,6 +395,11 @@ func (h *Handler) PatchMe(w http.ResponseWriter, r *http.Request) {
 		h.logger.ErrorContext(r.Context(), "patch me", "error", err)
 		h.writeError(w, http.StatusInternalServerError, "internal error")
 		return
+	}
+	if user.ImpersonatorID != "" {
+		h.securityAudit(r.Context(), user.ImpersonatorID, "impersonation.profile.update", user.ID, map[string]string{
+			"timezone_before": user.IANATZ, "timezone_after": current.Timezone,
+		})
 	}
 
 	out := map[string]any{
