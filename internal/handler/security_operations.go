@@ -111,6 +111,29 @@ func (h *Handler) GetSecurityOperations(w http.ResponseWriter, r *http.Request) 
 		h.writeError(w, 500, "could not load provider recovery work")
 		return
 	}
+	deliveryRows, deliveryErr := h.db.QueryContext(r.Context(), `SELECT bh.booking_id,bh.user_id,u.name,bh.calendar_error FROM booking_hosts bh JOIN bookings b ON b.id=bh.booking_id JOIN users u ON u.id=bh.user_id WHERE b.status='confirmed' AND (bh.calendar_error<>'' OR bh.needs_sync=1) LIMIT 100`)
+	if deliveryErr != nil {
+		h.writeError(w, 500, "could not load calendar delivery status")
+		return
+	}
+
+	for deliveryRows.Next() {
+		var bookingID, userID, name, message string
+		if deliveryErr = deliveryRows.Scan(&bookingID, &userID, &name, &message); deliveryErr != nil {
+			break
+		}
+		if message == "" {
+			message = "Calendar time update pending"
+		}
+		providerWork = append(providerWork, job{ID: "calendar-delivery:" + bookingID + ":" + userID, Type: "calendar.delivery", Error: message, BookingID: bookingID, Owner: name})
+	}
+	scanErr = deliveryRows.Err()
+	deliveryRows.Close()
+	if deliveryErr != nil || scanErr != nil {
+		h.writeError(w, 500, "could not load calendar delivery status")
+		return
+	}
+
 	var recoveryCount int
 	if err = h.db.QueryRowContext(r.Context(), `SELECT (SELECT COUNT(*) FROM calendar_event_cleanup WHERE done=0)+(SELECT COUNT(*) FROM zoom_meeting_intents WHERE (cleanup_requested=1 AND cleanup_done=0) OR (cleanup_requested=0 AND state='uncertain'))`).Scan(&recoveryCount); err != nil {
 		h.writeError(w, 500, "could not count provider recovery work")
@@ -136,7 +159,46 @@ func (h *Handler) RetrySecurityJob(w http.ResponseWriter, r *http.Request) {
 		query = `UPDATE zoom_meeting_intents SET next_attempt_at='' WHERE operation_key=? AND ((cleanup_requested=1 AND cleanup_done=0) OR (cleanup_requested=0 AND state='uncertain'))`
 		args = []any{strings.TrimPrefix(id, "zoom-recovery:")}
 	}
-	res, err := h.db.ExecContext(r.Context(), query, args...)
+	if strings.HasPrefix(id, "calendar-delivery:") {
+		parts := strings.Split(strings.TrimPrefix(id, "calendar-delivery:"), ":")
+		if len(parts) != 2 {
+			h.writeError(w, 400, "invalid calendar delivery")
+			return
+		}
+		query = `UPDATE booking_hosts SET needs_sync=1,calendar_error='' WHERE booking_id=? AND user_id=?`
+		args = []any{parts[0], parts[1]}
+	}
+	tx, err := h.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		h.writeError(w, 500, "could not begin delivery retry")
+		return
+	}
+	defer tx.Rollback() //nolint:errcheck
+	// Receipt authorization and the job transition must be atomic, including
+	// when two operators request a retry at once.
+	// This explicit, freshly authenticated operator action authorizes retrying
+	// uncertain recipients. Previously successful recipients remain immutable.
+	if !strings.Contains(id, ":delivery:") && !strings.HasPrefix(id, "calendar-delivery:") {
+		var bookingID, revision string
+		if tx.QueryRowContext(r.Context(), `SELECT json_extract(payload,'$.booking_id'),COALESCE(json_extract(payload,'$.revision'),'') FROM jobs WHERE id=? AND status='failed' AND type IN('booking.confirm','booking.changed')`, id).Scan(&bookingID, &revision) == nil {
+			prefix := bookingID + ":" + revision + ":%"
+			if revision == "" {
+				prefix = bookingID + ":%"
+			}
+			if _, err := tx.ExecContext(r.Context(), `DELETE FROM booking_notifications WHERE booking_id=? AND state<>'sent' AND notification_key LIKE ?`, bookingID, prefix); err != nil {
+				h.writeError(w, 500, "could not authorize delivery retry")
+				return
+			}
+		}
+	}
+	var reminderPayload string
+	if tx.QueryRowContext(r.Context(), `SELECT payload FROM jobs WHERE id=? AND status='failed' AND type='reminder.send'`, id).Scan(&reminderPayload) == nil {
+		if _, err = tx.ExecContext(r.Context(), `DELETE FROM booking_notifications WHERE notification_key=? AND state<>'sent'`, "reminder:"+reminderPayload); err != nil {
+			h.writeError(w, 500, "could not authorize reminder retry")
+			return
+		}
+	}
+	res, err := tx.ExecContext(r.Context(), query, args...)
 	if err != nil {
 		h.writeError(w, 500, "could not retry job")
 		return
@@ -146,6 +208,11 @@ func (h *Handler) RetrySecurityJob(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, 409, "job is no longer failed")
 		return
 	}
+	if err = tx.Commit(); err != nil {
+		h.writeError(w, 500, "could not save delivery retry")
+		return
+	}
+
 	h.securityAudit(r.Context(), u.ID, "security.job_retry", id, nil)
 	h.nudgeCalendarReconcile()
 	h.writeJSON(w, 200, map[string]bool{"ok": true})

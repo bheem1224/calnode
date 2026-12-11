@@ -77,11 +77,11 @@ func TestDispatch_stalledMailDoesNotStarveCalendarOrReminders(t *testing.T) {
 		_ = f.h.db.QueryRow(`SELECT COUNT(*) FROM booking_hosts WHERE COALESCE(external_event_id, '') != ''`).Scan(&events)
 		_ = f.h.db.QueryRow(`SELECT COUNT(*) FROM jobs WHERE type = 'reminder.send'`).Scan(&reminders)
 		_ = f.h.db.QueryRow(`SELECT COUNT(*) FROM bookings WHERE confirm_failed = 1`).Scan(&flagged)
-		if events == 2 && reminders > 0 && flagged == 1 {
+		if events == 1 && reminders > 0 && flagged == 1 {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("host events = %d (want 2), reminder jobs = %d (want > 0), confirm_failed bookings = %d (want 1)",
+	t.Fatalf("host events = %d (want 1 shared invitation), reminder jobs = %d (want > 0), confirm_failed bookings = %d (want 1)",
 		events, reminders, flagged)
 }

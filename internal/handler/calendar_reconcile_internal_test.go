@@ -118,14 +118,14 @@ func hostRow(t *testing.T, database *sql.DB) (eventID sql.NullString, needsSync 
 // A reschedule the provider refuses as unreachable is not retried: the first sweep logs one
 // warning and clears needs_sync, and the second sweep does not call the provider at all. Any
 // other error leaves the flag set, so the next sweep tries again.
-func TestReconcileReschedules_unreachableEventIsNotRetried(t *testing.T) {
+func TestReconcileReschedules_unreachableEventRemainsVisible(t *testing.T) {
 	cases := []struct {
 		name        string
 		err         error
 		wantUpdates int
 		wantSync    int
 	}{
-		{"unreachable: flag cleared, second sweep sends nothing", fmt.Errorf("update: %w", unreachable{}), 1, 0},
+		{"unreachable: retained until reconnected", fmt.Errorf("update: %w", unreachable{}), 2, 1},
 		{"transient: flag kept, retried every sweep", errors.New("caldav: fetch event for update returned status 503"), 2, 1},
 	}
 	for _, tc := range cases {

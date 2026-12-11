@@ -23,6 +23,7 @@ func optimizedGroupHostsByStart(req Request, p params, applyBusy bool, belowNoti
 		if applyBusy {
 			free[i] = subtract(free[i], expandBusy(host.Busy, p.bufBefore, p.bufAfter))
 		}
+		free[i] = mergeIntervals(append(free[i], host.Away...))
 		if req.Event.RoutingMode == "collective" || host.Role == "required" {
 			required = append(required, i)
 		}

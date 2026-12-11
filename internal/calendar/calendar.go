@@ -30,6 +30,7 @@ type CreateEventParams struct {
 	OrganizerName           string
 	OrganizerEmail          string
 	Guests                  []string
+	RequiredGuests          []string
 	AddMeet                 bool
 	Private                 bool
 	DestinationCalendarID   string
@@ -538,7 +539,7 @@ func (s *Service) UpdateEvent(ctx context.Context, userID, calendarID, eventID, 
 	if pr := s.providerForEvent(ctx, userID, eventID, provider); pr != nil {
 		return pr.UpdateEvent(ctx, userID, calendarID, eventID, start, end)
 	}
-	return nil
+	return ErrEventUnreachable
 }
 
 // CancelEvent deletes an event. calendarID and provider are the ones recorded at
@@ -548,4 +549,20 @@ func (s *Service) CancelEvent(ctx context.Context, userID, calendarID, eventID, 
 		return pr.CancelEvent(ctx, userID, calendarID, eventID)
 	}
 	return nil
+}
+
+// ParticipantUpdater is optional for providers supporting organizer-owned invitations.
+type ParticipantUpdater interface {
+	UpdateParticipants(context.Context, string, string, string, []string, []string) error
+}
+
+func (s *Service) UpdateParticipants(ctx context.Context, user, calendarID, eventID, provider string, required, optional []string) error {
+	pr := s.providerForEvent(ctx, user, eventID, provider)
+	if pr == nil {
+		return ErrEventUnreachable
+	}
+	if p, ok := pr.(ParticipantUpdater); ok {
+		return p.UpdateParticipants(ctx, user, calendarID, eventID, required, optional)
+	}
+	return nil // Non-inviting providers retain the legacy per-host layout.
 }

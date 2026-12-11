@@ -38,3 +38,14 @@ func TestSanitizeAndValidateEmailHTML_Bluemonday(t *testing.T) {
 		t.Errorf("InterpolateTemplate did not HTML-escape JoinURL: %s", interp)
 	}
 }
+
+func TestCancellationHostEmailPlaceholderSurvivesTemplateEditing(t *testing.T) {
+	clean, err := SanitizeAndValidateEmailHTML(`<p>Contact <a href="mailto:{HostEmail}">{Host}</a>.</p>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered := InterpolateTemplate(clean, BookingData{HostName: "Booked host", HostEmail: "host@example.test"}, true)
+	if !strings.Contains(rendered, `href="mailto:host@example.test"`) {
+		t.Fatalf("contact link lost: %s", rendered)
+	}
+}

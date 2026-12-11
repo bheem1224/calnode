@@ -8,6 +8,7 @@ import (
 
 // HostAvailability is everything needed to compute one host's free windows.
 type HostAvailability struct {
+	Away      []Interval // Declared leave: this non-organizer is excluded from collective attendance.
 	HostID    string
 	Location  *time.Location     // IANA timezone
 	Rules     []AvailabilityRule // weekly recurring rules
@@ -254,6 +255,12 @@ func hostsByStart(req Request, p params, applyBusy bool, belowNotice map[time.Ti
 			if err != nil {
 				return nil, err
 			}
+			for _, away := range host.Away {
+				local := away.Start.In(host.Location)
+				if local.Year() == d.Year() && local.Month() == d.Month() && local.Day() == d.Day() {
+					windows = append(windows, away)
+				}
+			}
 			if len(windows) == 0 {
 				continue
 			}
@@ -261,6 +268,13 @@ func hostsByStart(req Request, p params, applyBusy bool, belowNotice map[time.Ti
 			avail := windows
 			if applyBusy {
 				avail = subtract(windows, expandBusy(host.Busy, p.bufBefore, p.bufAfter))
+				for _, away := range host.Away {
+					local := away.Start.In(host.Location)
+					if local.Year() == d.Year() && local.Month() == d.Month() && local.Day() == d.Day() {
+						avail = append(avail, away)
+					}
+				}
+				avail = mergeIntervals(avail)
 			}
 
 			for _, f := range avail {
@@ -310,7 +324,20 @@ func offer(req Request, p params, perStart map[time.Time]map[string]bool) []Slot
 
 	out := make([]Slot, 0, len(starts))
 	for _, t := range starts {
-		hostIDs := pickHosts(req.Hosts, perStart[t], req.Event.RoutingMode)
+		participants := make([]HostAvailability, 0, len(req.Hosts))
+		for _, host := range req.Hosts {
+			away := false
+			for _, w := range host.Away {
+				if t.Before(w.End) && t.Add(p.dur).After(w.Start) {
+					away = true
+					break
+				}
+			}
+			if !away {
+				participants = append(participants, host)
+			}
+		}
+		hostIDs := pickHosts(participants, perStart[t], req.Event.RoutingMode)
 		if len(hostIDs) == 0 {
 			continue
 		}

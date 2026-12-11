@@ -99,6 +99,11 @@ func (c *Client) CreateEvent(ctx context.Context, userID string, p calendar.Crea
 			}
 		}
 	}
+	for _, email := range p.RequiredGuests {
+		a := graphAttendee{Type: "required"}
+		a.EmailAddress.Address = email
+		reqBody.Attendees = append(reqBody.Attendees, a)
+	}
 	if p.AddMeet {
 		reqBody.IsOnlineMeeting = true
 		reqBody.OnlineMeetingProvider = "teamsForBusiness"

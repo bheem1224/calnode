@@ -224,6 +224,48 @@ func (h *Handler) SetEventTypeHosts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	for _, hh := range req.Hosts {
+		if !canPublishForHost(r.Context(), h.db, user, etID, hh.UserID) {
+			h.writeError(w, 403, "you may publish events only for yourself or a team you head")
+			return
+		}
+	}
+	var mode, kind, value, dest, optionsRaw string
+	if err := h.db.QueryRowContext(r.Context(), `SELECT routing_mode,location_type,COALESCE(location_value,''),COALESCE(destination_calendar_id,''),COALESCE(location_options,'[]') FROM event_types WHERE id=?`, etID).Scan(&mode, &kind, &value, &dest, &optionsRaw); err != nil {
+		h.writeError(w, 500, "could not load event")
+		return
+	}
+	if mode == "collective" {
+		if req.Hosts[0].Role != "required" {
+			h.writeError(w, 400, "the organizer must be the first required host")
+			return
+		}
+		for _, hh := range req.Hosts {
+			if hh.Role == "rotation" {
+				h.writeError(w, 400, "collective hosts must be required or optional")
+				return
+			}
+		}
+		// Reordering changes whose credentials mint the meeting. Validate a
+		// newly selected organizer; unrelated edits remain possible if an
+		// existing calendar connection later becomes unavailable.
+		if req.Hosts[0].UserID != h.eventConferencingHost(r.Context(), etID, ownerID) {
+			var options []LocationOption
+			if err := json.Unmarshal([]byte(optionsRaw), &options); err != nil {
+				h.writeError(w, 500, "could not load meeting locations")
+				return
+			}
+			for _, option := range eventLocations(kind, value, options) {
+				if err := h.meetingLocationValid(r.Context(), req.Hosts[0].UserID, option.Type, option.Value, dest); err != nil {
+					h.writeError(w, 400, err.Error())
+					return
+				}
+			}
+		}
+		for i := range req.Hosts {
+			req.Hosts[i].Priority = i
+		}
+	}
 	tx, err := h.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "set hosts: begin tx", "error", err)
@@ -307,6 +349,13 @@ func canPublishForHost(ctx context.Context, q access.Querier, u AuthUser, eventI
 // Team defaults rank first; the event host order breaks equal-priority ties.
 // Personal events have no team defaults, so their ordering remains unchanged.
 func (h *Handler) orderEventTypeHosts(ctx context.Context, eventID string, hosts []EventHost) error {
+	var mode string
+	if err := h.db.QueryRowContext(ctx, `SELECT routing_mode FROM event_types WHERE id=?`, eventID).Scan(&mode); err != nil {
+		return err
+	}
+	if mode == "collective" {
+		return nil
+	} // Collective organizer follows the event list, not rotation ranking.
 	rows, err := h.db.QueryContext(ctx, `SELECT tm.user_id,tm.routing_priority FROM team_members tm JOIN event_types et ON et.team_id=tm.team_id WHERE et.id=?`, eventID)
 	if err != nil {
 		return err

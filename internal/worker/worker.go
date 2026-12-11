@@ -339,7 +339,8 @@ func (w *Worker) processJob(ctx context.Context, typ, payload string) error {
 
 func (w *Worker) sendReminder(ctx context.Context, payload string) error {
 	var p struct {
-		BookingID string `json:"booking_id"`
+		BookingID     string `json:"booking_id"`
+		ExpectedStart string `json:"expected_start"`
 	}
 	if err := json.Unmarshal([]byte(payload), &p); err != nil {
 		return fmt.Errorf("worker: reminder: parse payload: %w", err)
@@ -384,6 +385,12 @@ func (w *Worker) sendReminder(ctx context.Context, payload string) error {
 	if d.EndAt, parseErr = time.Parse(time.RFC3339Nano, endAt); parseErr != nil {
 		return fmt.Errorf("worker: reminder: parse end_at %q: %w", endAt, parseErr)
 	}
+	if !d.StartAt.After(time.Now()) {
+		return nil
+	}
+	if p.ExpectedStart != "" && p.ExpectedStart != d.StartAt.UTC().Format(time.RFC3339Nano) {
+		return nil
+	}
 	if locVal.Valid {
 		d.LocationValue = locVal.String
 	}
@@ -422,7 +429,7 @@ func (w *Worker) sendReminder(ctx context.Context, payload string) error {
 	// branding package is now the only place that does this.
 	branding.Load(ctx, w.db).ApplyTo(&d, w.publicURL)
 
-	if err := mailer.SendReminder(ctx, w.mailer, d); err != nil {
+	if err := mailer.SendBookingOnce(ctx, w.db, p.BookingID, "reminder:"+payload, func() error { return mailer.SendReminder(ctx, w.mailer, d) }); err != nil {
 		return fmt.Errorf("worker: reminder: send: %w", err)
 	}
 	return nil

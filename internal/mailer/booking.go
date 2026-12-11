@@ -68,6 +68,8 @@ type BookingData struct {
 	// emails. Set for host notifications — the manage token is the attendee's
 	// self-serve link, not something the host should action from email.
 	HideManageLink bool
+	// Private and single-use bookings never advertise a reusable replacement URL.
+	HideRebookLink bool
 	// Locale drives T/Tf and all date/time formatting below — the attendee's stored
 	// booking_attendees.locale at send time, resolved by the caller. nil (the zero
 	// value) falls back to English via locale(). Host-facing sends (SendConfirmationToHost
@@ -446,6 +448,7 @@ func RenderBody(emailType string, d BookingData) (subject, body, html string, ok
 }
 
 func render(t *template.Template, d BookingData) string {
+	d.CustomNote = InterpolateTemplate(d.CustomNote, d, false)
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, d); err != nil {
 		return fmt.Sprintf("(template render error: %v)", err)
@@ -509,8 +512,8 @@ var cancelOrgTmpl = template.Must(template.New("cancel-org").Parse(
 {{.T "email_label_end"}}:    {{.EndFmt}}{{if .CancellationReason}}
 {{.T "email_label_reason"}}: {{.CancellationReason}}{{end}}
 
-{{.T "email_rebook_intro"}}
-{{.BaseURL}}/book/{{.EventTypeSlug}}
+{{if not .HideRebookLink}}{{.T "email_rebook_intro"}}
+{{.BaseURL}}/book/{{.EventTypeSlug}}{{end}}
 {{if .CustomNote}}
 ---
 {{.CustomNote}}

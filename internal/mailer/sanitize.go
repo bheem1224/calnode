@@ -134,6 +134,7 @@ func InterpolateTemplate(tmpl string, d BookingData, htmlEscape bool) string {
 		"{Event}", esc(d.EventTypeName),
 		"{Duration}", esc(dur),
 		"{Host}", esc(d.HostName),
+		"{HostEmail}", esc(d.HostEmail),
 		"{HostFirst}", esc(firstWord(d.HostName)),
 		"{Scheduler}", esc(d.OrganizerName),
 		"{SchedulerFirst}", esc(firstWord(d.OrganizerName)),

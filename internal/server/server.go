@@ -194,6 +194,7 @@ func BuildHandler(ctx context.Context, cfg *config.Config, db *sql.DB, logger *s
 		wrk := worker.New(db, whs, logger, worker.WithMailer(live), worker.WithPublicURL(publicURL))
 		// Notetaker jobs live in the handler package (they need LLM/S3/encKey).
 		wrk.RegisterHandler("booking.confirm", h.JobBookingConfirm)
+		wrk.RegisterHandler("booking.changed", h.JobBookingChanged)
 		wrk.RegisterHandler("security.notify", h.JobSecurityNotify)
 		wrk.RegisterHandler("notetaker.transcribe", h.JobNotetakerTranscribe)
 		wrk.RegisterHandler("notetaker.summarize", h.JobNotetakerSummarize)

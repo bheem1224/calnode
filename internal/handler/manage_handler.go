@@ -381,7 +381,7 @@ func (h *Handler) RescheduleByToken(w http.ResponseWriter, r *http.Request) {
 // reschedules reminders. Intended to run in its own goroutine; every failure is
 // logged, never fatal. Shared by the manage-link RescheduleByToken handler and the
 // MCP reschedule_booking tool.
-func (h *Handler) rescheduleSideEffects(bCopy booking.Booking, capturedEtID string, previousStart, previousEnd time.Time, rotatedToken ...string) {
+func (h *Handler) applyRescheduleSideEffects(bCopy booking.Booking, capturedEtID string, previousStart, previousEnd time.Time, rotatedToken ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -393,7 +393,7 @@ func (h *Handler) rescheduleSideEffects(bCopy booking.Booking, capturedEtID stri
 	d, err := h.loadCancellationData(ctx, &bCopy)
 	if err != nil {
 		h.logger.Error("reschedule: load email data", "error", err, "booking_id", bCopy.ID)
-		return
+		return err
 	}
 	d.BaseURL = h.publicURL()
 	d.PreviousStartAt = previousStart
@@ -408,16 +408,18 @@ func (h *Handler) rescheduleSideEffects(bCopy booking.Booking, capturedEtID stri
 	// Rotate the token so the original confirmation-email link is invalidated.
 	if len(rotatedToken) > 0 && rotatedToken[0] != "" {
 		d.ManageURL = h.publicURL() + "/manage/" + rotatedToken[0]
-	} else if tok, err := h.bookingSvc.RotateManageToken(ctx, bCopy.ID); err == nil {
+	} else if tok, err := h.bookingSvc.IssueManageToken(ctx, bCopy.ID); err == nil {
 		d.ManageURL = h.publicURL() + "/manage/" + tok
 	}
 	h.applyInviteDelivery(ctx, &d, bCopy.InviteDelivery, bCopy.HostID)
 	d.ICSSequence = int(bCopy.UpdatedAt.Unix())
 
 	prefs := h.hostPrefsOrDefault(ctx, bCopy.ID, bCopy.HostID)
+	var deliveryErr error
 	var msgNote, subjNote, htmlNote, replyTo sql.NullString
-	_ = h.db.QueryRowContext(ctx, `SELECT msg_reschedule, subj_reschedule, html_reschedule, reply_to FROM event_types WHERE id = ?`, capturedEtID).
-		Scan(&msgNote, &subjNote, &htmlNote, &replyTo)
+	if err = h.db.QueryRowContext(ctx, `SELECT msg_reschedule, subj_reschedule, html_reschedule, reply_to FROM event_types WHERE id = ?`, capturedEtID).Scan(&msgNote, &subjNote, &htmlNote, &replyTo); err != nil {
+		return err
+	}
 	if msgNote.Valid {
 		d.CustomNote = msgNote.String
 	}
@@ -431,21 +433,32 @@ func (h *Handler) rescheduleSideEffects(bCopy booking.Booking, capturedEtID stri
 		d.ReplyTo = replyTo.String
 	}
 	if prefs.NotifyReschedule {
-		if err := mailer.SendRescheduleToAttendee(ctx, h.mailer, d); err != nil {
+		if err := h.sendBookingNotice(ctx, &bCopy, "reschedule/attendee", func() error { return mailer.SendRescheduleToAttendee(ctx, h.mailer, d) }); err != nil {
 			h.logger.Error("reschedule email (attendee)", "error", err, "booking_id", bCopy.ID)
+			deliveryErr = errors.Join(deliveryErr, err)
 		}
 	}
-	if prefs.NotifyHostReschedule {
-		hd := d
-		h.applyHostInvite(ctx, &hd, bCopy.InviteDelivery, bCopy.HostID)
-		if err := mailer.SendRescheduleToHost(ctx, h.mailer, hd); err != nil {
-			h.logger.Error("reschedule email (host)", "error", err, "booking_id", bCopy.ID)
+	hosts, hostErr := h.assignedHosts(ctx, bCopy.ID)
+	if hostErr != nil {
+		h.logger.Error("load reschedule hosts", "error", hostErr)
+		return hostErr
+	}
+	for _, host := range hosts {
+		if !h.hostPrefsOrDefault(ctx, bCopy.ID, host.UserID).NotifyHostReschedule {
+			continue
+		}
+		hd := h.hostBookingData(ctx, d, host, bCopy.InviteDelivery, bCopy.UpdatedAt)
+		if err := h.sendBookingNotice(ctx, &bCopy, "reschedule/host/"+host.UserID, func() error { return mailer.SendRescheduleToHost(ctx, h.mailer, hd) }); err != nil {
+			h.logger.Error("host reschedule notification", "error", err)
+			deliveryErr = errors.Join(deliveryErr, err)
 		}
 	}
 
 	if err := h.replaceReminderJobs(ctx, bCopy.ID, capturedEtID, bCopy.StartAt); err != nil {
 		h.logger.Error("reschedule: replace reminder jobs", "error", err, "booking_id", bCopy.ID)
+		return err
 	}
+	return deliveryErr
 }
 
 // CancelByToken cancels a booking authenticated by a manage token.

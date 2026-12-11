@@ -67,6 +67,13 @@ func (h *Handler) JobBookingConfirm(ctx context.Context, payload string) error {
 	if err = h.db.QueryRowContext(ctx, `SELECT confirm_failed FROM bookings WHERE id=?`, b.ID).Scan(&failed); err != nil {
 		return err
 	}
+	var missing int
+	if err = h.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM booking_hosts WHERE booking_id=? AND calendar_error<>''`, b.ID).Scan(&missing); err != nil {
+		return err
+	}
+	if missing > 0 {
+		return fmt.Errorf("calendar delivery incomplete; check booking host delivery status")
+	}
 	if failed {
 		return fmt.Errorf("confirmation delivery failed")
 	}

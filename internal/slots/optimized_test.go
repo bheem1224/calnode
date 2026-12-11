@@ -1,6 +1,7 @@
 package slots_test
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -220,5 +221,36 @@ func TestOptimizedFixKeepsSingleHostAndUnoptimizedBehavior(t *testing.T) {
 	got, err = slots.Generate(req)
 	if err != nil || !reflect.DeepEqual(clockStarts(got), []string{"09:30", "10:00", "10:30", "11:00", "11:30"}) {
 		t.Fatal("unoptimized grid changed", clockStarts(got), err)
+	}
+}
+
+func TestCollectiveDeclaredLeaveDoesNotGateOtherHosts(t *testing.T) {
+	for _, optimized := range []bool{false, true} {
+		t.Run(fmt.Sprint(optimized), func(t *testing.T) {
+			organizer := singleHost("organizer", time.UTC, monRules("09:00", "11:00"))
+			away := singleHost("away", time.UTC, nil, busyUTC(0, 0, 23, 59, utcDate(2026, 6, 15)))
+			away.Away = []slots.Interval{{Start: utcDate(2026, 6, 15), End: utcDate(2026, 6, 16)}}
+			req := optimizedGroupRequest(organizer, away)
+			req.Event.OptimizedSlots = optimized
+			got, err := slots.Generate(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 4 {
+				t.Fatalf("declared leave hid slots: %v", clockStarts(got))
+			}
+			for _, s := range got {
+				if !reflect.DeepEqual(s.HostIDs, []string{"organizer"}) {
+					t.Fatal("away host still invited", s.HostIDs)
+				}
+			}
+			// Ordinary busy time still blocks a required colleague; leave is explicit.
+			req.Hosts[1].Away = nil
+			req.Hosts[1].Rules = monRules("09:00", "11:00")
+			got, err = slots.Generate(req)
+			if err != nil || len(got) != 0 {
+				t.Fatal("required busy colleague ignored", err, got)
+			}
+		})
 	}
 }

@@ -353,6 +353,13 @@ func (h *Handler) computeSlots(ctx context.Context, slug, tzName, fromStr, toStr
 				errsByHost[i] = err
 				return
 			}
+			if et.RoutingMode == "collective" && i > 0 {
+				ha.Away, err = h.awayWindowsInLocation(ctx, ph.id, ha.Location)
+				if err != nil {
+					errsByHost[i] = err
+					return
+				}
+			}
 			ha.Role = ph.role
 			hostAvails[i] = ha
 			degradedByHost[i] = degraded
@@ -385,7 +392,29 @@ func (h *Handler) computeSlots(ctx context.Context, slug, tzName, fromStr, toStr
 			}
 			var fixed, rotation []string
 			unavailable := false
-			for _, ha := range hostAvails {
+			for i, ha := range hostAvails {
+				// A custom-time offer bypasses weekly hours, never the
+				// collective organizer's explicitly declared leave.
+				if et.RoutingMode == "collective" && i == 0 {
+					away, e := h.hostAwayAt(ctx, ha.HostID, et.ID, candidate.StartAt, candidate.EndAt)
+					if e != nil {
+						return slotsResult{}, e
+					}
+					if away {
+						unavailable = true
+						break
+					}
+				}
+				away := false
+				for _, w := range ha.Away {
+					if candidate.StartAt.Before(w.End) && candidate.EndAt.After(w.Start) {
+						away = true
+						break
+					}
+				}
+				if away {
+					continue
+				}
 				free := true
 				for _, busy := range ha.Busy {
 					if candidate.StartAt.Add(-time.Duration(et.BufferAfterMinutes)*time.Minute).Before(busy.End) && busy.Start.Before(candidate.EndAt.Add(time.Duration(et.BufferBeforeMinutes)*time.Minute)) {
@@ -659,10 +688,30 @@ func (h *Handler) loadHostScheduleWithOverride(ctx context.Context, userID, even
 	if scheduleOverride != nil {
 		schedID = *scheduleOverride
 	}
+	// A schedule belongs to one person. An event owner's named schedule must
+	// never filter another host's rules. Resolve that host's own default instead.
+	if schedID != "" {
+		var owner string
+		err := h.db.QueryRowContext(ctx, `SELECT user_id FROM availability_schedules WHERE id=?`, schedID).Scan(&owner)
+		if err != nil && err != sql.ErrNoRows {
+			return nil, nil, nil, err
+		}
+		if owner != userID {
+			schedID = ""
+		}
+	}
+	includeGlobal := schedID == ""
+	if schedID == "" {
+		err := h.db.QueryRowContext(ctx, `SELECT id FROM availability_schedules WHERE user_id=? AND is_default=1 ORDER BY id LIMIT 1`, userID).Scan(&schedID)
+		if err != nil && err != sql.ErrNoRows {
+			return nil, nil, nil, err
+		}
+	}
 	if schedID != "" {
 		var schedTZ string
-		if err := h.db.QueryRowContext(ctx,
-			`SELECT timezone FROM availability_schedules WHERE id = ? AND user_id = ?`, schedID, userID).Scan(&schedTZ); err == nil && schedTZ != "" {
+		if err := h.db.QueryRowContext(ctx, `SELECT timezone FROM availability_schedules WHERE id=? AND user_id=?`, schedID, userID).Scan(&schedTZ); err != nil {
+			return nil, nil, nil, err
+		} else if schedTZ != "" {
 			hostTZName = schedTZ
 		}
 	}
@@ -677,8 +726,8 @@ func (h *Handler) loadHostScheduleWithOverride(ctx context.Context, userID, even
 		ruleRows, err = h.db.QueryContext(ctx, `
 			SELECT day_of_week, start_time, end_time
 			FROM availability_rules
-			WHERE user_id = ? AND schedule_id = ?
-			ORDER BY day_of_week, start_time`, userID, schedID)
+			WHERE user_id = ? AND (schedule_id = ? OR (? AND schedule_id IS NULL)) AND (event_type_id = ? OR event_type_id IS NULL)
+			ORDER BY day_of_week, start_time`, userID, schedID, includeGlobal, eventTypeID)
 	} else {
 		ruleRows, err = h.db.QueryContext(ctx, `
 			SELECT day_of_week, start_time, end_time
@@ -739,7 +788,9 @@ func (h *Handler) loadHostScheduleWithOverride(ctx context.Context, userID, even
 		return nil, nil, nil, err
 	}
 
-	if oooDates, err := h.loadUserOOODates(ctx, userID); err == nil {
+	if oooDates, err := h.loadUserOOODates(ctx, userID); err != nil {
+		return nil, nil, nil, err
+	} else {
 		for _, d := range oooDates {
 			overrides = append(overrides, slots.AvailabilityOverride{Date: d, IsAvailable: false})
 		}
@@ -839,7 +890,8 @@ func (h *Handler) ownCalendarEvents(ctx context.Context, userID, from, to string
 	rows, err := h.db.QueryContext(ctx, `
 		SELECT b.start_at, b.end_at FROM bookings b
 		JOIN booking_hosts bh ON bh.booking_id = b.id
-		WHERE bh.user_id = ? AND COALESCE(bh.external_event_id, '') != ''
+		WHERE bh.user_id = ? AND (COALESCE(bh.external_event_id, '') != '' OR
+          (b.calendar_layout='shared' AND EXISTS(SELECT 1 FROM booking_hosts organizer WHERE organizer.booking_id=b.id AND organizer.is_primary=1 AND COALESCE(organizer.external_event_id,'')<>'')))
 		  AND b.start_at < ? AND b.end_at > ?`, userID, to, from)
 	if err != nil {
 		return nil, err

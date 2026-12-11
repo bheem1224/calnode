@@ -1440,15 +1440,11 @@ func (h *Handler) PatchEventType(w http.ResponseWriter, r *http.Request) {
 	if req.LocationValue != nil {
 		effLocVal = *req.LocationValue
 	}
-	//
-	// Validated against the event type's OWNER, not the caller, so an admin edit applies
-	// the same rule the owner's own edit always has and the admin's connections prove
-	// nothing. A Meet, Teams or Zoom link is minted at booking time by the PRIMARY host's
-	// account (mintMeetingLink), i.e. the event type's host, which need not be the owner: the
-	// host list can exclude them, and round-robin or collective pick among several. This
-	// check does not look at the hosts.
+	// Collective locations use the configured organizer's credentials.
+	// Other routing modes retain their existing owner-level validation.
+
 	if effLocType != curLocType || effLocVal != curLocVal {
-		if err := h.validateLocation(r.Context(), ownerID, effLocType, &effLocVal); err != nil {
+		if err := h.validateLocation(r.Context(), h.eventConferencingHost(r.Context(), etID, ownerID), effLocType, &effLocVal); err != nil {
 			h.writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -1465,7 +1461,7 @@ func (h *Handler) PatchEventType(w http.ResponseWriter, r *http.Request) {
 			if existing[option] {
 				continue
 			}
-			if err := h.validateLocation(r.Context(), ownerID, option.Type, &option.Value); err != nil {
+			if err := h.validateLocation(r.Context(), h.eventConferencingHost(r.Context(), etID, ownerID), option.Type, &option.Value); err != nil {
 				h.writeError(w, 400, err.Error())
 				return
 			}

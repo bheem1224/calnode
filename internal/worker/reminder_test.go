@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -355,5 +356,52 @@ func TestWorker_reminderUsesSavedHTMLAndReplyTo(t *testing.T) {
 	worker.New(database, svc, slog.Default(), worker.WithMailer(capture)).Poll(ctx)
 	if len(capture.sent) != 1 || !strings.Contains(capture.sent[0].HTML, "Library reminder for Alice") || capture.sent[0].ReplyTo != "support@example.test" {
 		t.Fatalf("HTML reminder settings ignored: %+v", capture.sent)
+	}
+}
+
+func TestWorkerStaleReminderIsSkippedAndDeliveredVersionIsNotReplayed(t *testing.T) {
+	database, svc := setup(t)
+	ctx := context.Background()
+	start := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
+	past := time.Now().UTC().Add(-time.Second).Format(time.RFC3339)
+	for _, stmt := range []string{
+		`INSERT INTO event_types(id,user_id,slug,name,duration_minutes)VALUES('rem-et','host-01','reminder-version','Reminder',30)`,
+		`INSERT INTO booking_attendees(id,booking_id,name,email,is_organizer)VALUES('rem-att','rem-booking','Client','client@example.test',1)`,
+	} {
+		if strings.Contains(stmt, "booking_attendees") {
+			if _, err := database.Exec(`INSERT INTO bookings(id,event_type_id,host_id,start_at,end_at,status)VALUES('rem-booking','rem-et','host-01',?,?,'confirmed')`, start.Format(time.RFC3339Nano), start.Add(time.Hour).Format(time.RFC3339Nano)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := database.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payload := func(at time.Time) string {
+		raw, _ := json.Marshal(map[string]any{"booking_id": "rem-booking", "hours_before": 24, "expected_start": at.Format(time.RFC3339Nano)})
+		return string(raw)
+	}
+	if _, err := database.Exec(`INSERT INTO jobs(id,type,payload,run_at)VALUES('old-rem','reminder.send',?,?)`, payload(start.Add(-time.Hour)), past); err != nil {
+		t.Fatal(err)
+	}
+	m := &captureMailer{}
+	w := worker.New(database, svc, slog.Default(), worker.WithMailer(m))
+	w.Poll(ctx)
+	if len(m.sent) != 0 {
+		t.Fatal("stale reminder reached the attendee")
+	}
+	if _, err := database.Exec(`INSERT INTO jobs(id,type,payload,run_at)VALUES('new-rem','reminder.send',?,?)`, payload(start), past); err != nil {
+		t.Fatal(err)
+	}
+	w.Poll(ctx)
+	if len(m.sent) != 1 {
+		t.Fatal("current reminder was not delivered", len(m.sent))
+	}
+	if _, err := database.Exec(`UPDATE jobs SET status='pending',attempts=0,run_at=? WHERE id='new-rem'`, past); err != nil {
+		t.Fatal(err)
+	}
+	w.Poll(ctx)
+	if len(m.sent) != 1 {
+		t.Fatal("reminder replay duplicated an email")
 	}
 }

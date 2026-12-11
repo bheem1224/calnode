@@ -22,6 +22,7 @@ type calEventDateTime struct {
 
 type calEventAttendee struct {
 	Email       string `json:"email"`
+	Optional    bool   `json:"optional,omitempty"`
 	DisplayName string `json:"displayName,omitempty"`
 }
 
@@ -98,6 +99,9 @@ func (c *Client) CreateEvent(ctx context.Context, userID string, p calendar.Crea
 	}
 
 	attendees := []calEventAttendee{}
+	for _, email := range p.RequiredGuests {
+		attendees = append(attendees, calEventAttendee{Email: email})
+	}
 	if p.OrganizerEmail != "" {
 		attendees = append(attendees, calEventAttendee{
 			Email:       p.OrganizerEmail,
@@ -105,7 +109,7 @@ func (c *Client) CreateEvent(ctx context.Context, userID string, p calendar.Crea
 		})
 		for _, g := range p.Guests {
 			if g != "" {
-				attendees = append(attendees, calEventAttendee{Email: g})
+				attendees = append(attendees, calEventAttendee{Email: g, Optional: true})
 			}
 		}
 	}

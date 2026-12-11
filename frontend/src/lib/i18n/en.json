@@ -1885,6 +1885,8 @@
 			"selectTeam": "Select a team…",
 			"noMembers": "No members available",
 			"noTeams": "No teams",
+			"organizer": "Organizer",
+			"organizerHint": "Sends the calendar invitation and creates the meeting link. Changes apply to new bookings.",
 			"moveUp": "Move up",
 			"moveDown": "Move down",
 			"justMeHint": "Every booking goes to you.",
@@ -2448,6 +2450,7 @@
 		"disableOptional": "Disable optional MFA instead of requiring re-enrollment"
 	},
 	"securityOperations": {
+		"calendarDelivery": "Calendar delivery",
 		"calendarCleanup": "Calendar cleanup",
 		"zoomRecovery": "Zoom recovery",
 		"bookingReference": "Booking reference",
@@ -2458,7 +2461,7 @@
 		"healthy": "No recorded calendar errors or failed deliveries.",
 		"calendarError": "Availability could not be checked. Ask this member to reconnect the affected calendar if the issue continues.",
 		"retry": "Retry delivery",
-		"retryHint": "Verify your identity before retrying this background job. A retry can send a notification again.",
+		"retryHint": "Verify the calendar or inbox before retrying an uncertain delivery. Successful recipients are skipped; retrying an unconfirmed email may send it again.",
 		"loadError": "Could not load delivery health.",
 		"retryError": "Could not retry this delivery."
 	},

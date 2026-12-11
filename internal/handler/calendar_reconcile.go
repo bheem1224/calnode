@@ -2,12 +2,12 @@ package handler
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/calnode/calnode/internal/calendar"
 	"github.com/calnode/calnode/internal/i18n"
 	"github.com/calnode/calnode/internal/mailer"
+	"github.com/calnode/calnode/internal/providerhttp"
 )
 
 // calReconcileInterval is how often the reconciler sweeps for divergence between
@@ -85,7 +85,7 @@ func (h *Handler) reconcileReschedules(ctx context.Context, gc *calendar.Service
 	rows, err := h.db.QueryContext(ctx, `
 		SELECT bh.booking_id, bh.user_id, bh.external_event_id, COALESCE(bh.external_calendar_id, ''), COALESCE(bh.external_provider, ''), b.start_at, b.end_at
 		FROM booking_hosts bh JOIN bookings b ON b.id = bh.booking_id
-		WHERE bh.needs_sync = 1 AND b.status = 'confirmed'
+		WHERE bh.needs_sync = 1 AND b.status = 'confirmed' AND bh.calendar_error<>'Invalid saved booking time; operator correction required.'
 		  AND COALESCE(bh.external_event_id, '') != '' AND b.end_at > ?`, now)
 	if err != nil {
 		h.logger.Error("reconcile: query drifted events", "error", err)
@@ -100,34 +100,22 @@ func (h *Handler) reconcileReschedules(ctx context.Context, gc *calendar.Service
 	rows.Close() // #nosec G104 -- rows already fully consumed above; nothing actionable on close error
 
 	for _, d := range items {
-		start, err1 := time.Parse(time.RFC3339Nano, d.startStr)
-		end, err2 := time.Parse(time.RFC3339Nano, d.endStr)
+		_, err1 := time.Parse(time.RFC3339Nano, d.startStr)
+		_, err2 := time.Parse(time.RFC3339Nano, d.endStr)
 		if err1 != nil || err2 != nil {
-			// Corrupt row: the stored times will never parse, so retrying every
-			// sweep forever helps nothing. Quarantine it (clear the flag) with a
-			// warning rather than spinning on it until the booking ends.
-			h.logger.Warn("reconcile: unparseable booking times; clearing needs_sync",
+			// Keep corrupt records visible for an operator; do not present
+			// an uncorrected calendar event as healthy or retry it endlessly.
+			h.logger.Warn("reconcile: unparseable booking times; operator review required",
 				"booking_id", d.bookingID, "host", d.userID,
 				"start", d.startStr, "end", d.endStr)
 			if _, err := h.db.ExecContext(ctx,
-				`UPDATE booking_hosts SET needs_sync = 0 WHERE booking_id = ? AND user_id = ?`,
+				`UPDATE booking_hosts SET calendar_error='Invalid saved booking time; operator correction required.' WHERE booking_id = ? AND user_id = ?`,
 				d.bookingID, d.userID); err != nil {
 				h.logger.Error("reconcile: clear needs_sync", "error", err, "booking_id", d.bookingID)
 			}
 			continue
 		}
-		if err := gc.UpdateEvent(ctx, d.userID, d.calendarID, d.eventID, d.provider, start, end); err != nil {
-			if !errors.Is(err, calendar.ErrEventUnreachable) {
-				h.logger.Error("reconcile: re-apply event time", "error", err, "booking_id", d.bookingID, "host", d.userID)
-				continue // leave the flag set; retry next sweep
-			}
-			// Nothing was sent, and the next sweep would re-read the same connections and
-			// refuse the same way, so clear the flag rather than log this every sweep until
-			// the booking ends. The event keeps its old time.
-			h.logger.Warn("reconcile: not retrying an event no single account holds; it keeps its old time",
-				"error", err, "booking_id", d.bookingID, "host", d.userID)
-		}
-		h.clearCalendarSync(ctx, d.bookingID, d.userID, start, end)
+		_ = providerhttp.Serialize(ctx, providerhttp.Key("calendar-move", d.bookingID), func() error { return h.moveLatestCalendarEvents(ctx, d.bookingID, gc) })
 	}
 }
 
@@ -148,7 +136,7 @@ func (h *Handler) reconcileCreations(ctx context.Context, gc *calendar.Service) 
 	type missing struct{ id, name, locationType, locationValue, orgName, orgEmail, orgLocale string }
 	rows, err := h.db.QueryContext(ctx, `SELECT DISTINCT b.id,et.name,COALESCE(NULLIF(b.location_type,''),et.location_type),COALESCE(b.location_value,''),COALESCE(o.name,''),COALESCE(o.email,''),COALESCE(o.locale,'en')
  FROM booking_hosts bh JOIN bookings b ON b.id=bh.booking_id JOIN event_types et ON et.id=b.event_type_id LEFT JOIN booking_attendees o ON o.booking_id=b.id AND o.is_organizer=1
- WHERE b.status='confirmed' AND b.pending_approval=0 AND COALESCE(b.payment_status,'') NOT IN('pending','refunded','refunding') AND b.end_at>? AND b.created_at<? AND COALESCE(bh.external_event_id,'')=''`, now.Format(time.RFC3339), now.Add(-5*time.Minute).Format(time.RFC3339))
+ WHERE b.status='confirmed' AND b.pending_approval=0 AND COALESCE(b.payment_status,'') NOT IN('pending','refunded','refunding') AND b.end_at>? AND b.created_at<? AND COALESCE(bh.external_event_id,'')='' AND (b.calendar_layout<>'shared' OR bh.is_primary=1)`, now.Format(time.RFC3339), now.Add(-5*time.Minute).Format(time.RFC3339))
 	if err != nil {
 		h.logger.Error("reconcile: query missing events", "error", err)
 		return

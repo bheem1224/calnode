@@ -32,7 +32,17 @@ func TestHostNotificationsLoadEachAssignedHostsTimezone(t *testing.T) {
 		{UserID: primaryID, Name: "Primary host", Email: inviteHostEmail, IsPrimary: true},
 		{UserID: "london-host", Name: "London host", Email: "london@example.test"},
 	}
-	b := &booking.Booking{ID: d.BookingID, InviteDelivery: booking.InviteByCalendar, UpdatedAt: start}
+	if rec := f.createEventType(t, "timezone-notice", "calendar"); rec.Code != 201 {
+		t.Fatal(rec.Body.String())
+	}
+	if _, err := f.h.db.Exec(`INSERT INTO bookings(id,event_type_id,host_id,start_at,end_at,status)SELECT ?,id,?, ?,?,'confirmed' FROM event_types WHERE slug='timezone-notice'`, d.BookingID, primaryID, start.Format(time.RFC3339), start.Add(30*time.Minute).Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.h.bookingSvc.Get(context.Background(), d.BookingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.InviteDelivery = booking.InviteByCalendar
 	if _, failed := f.h.notifyHosts(context.Background(), b, d, hosts, ""); failed {
 		t.Fatal("host notifications failed")
 	}

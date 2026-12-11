@@ -263,22 +263,23 @@ defines a distinct `priority` mode alongside `fixed`/`round_robin`/`collective`
 the table; ranked selection within a rotation is expressed via `rr_strategy =
 priority`.
 
-Teams are just a one-click way to populate the host list; `event_types.team_id` is
-vestigial for routing. The resolver (`resolveEventTypeHosts`) excludes archived
-members.
+Team membership and event ownership constrain publishing and visibility. The
+event host list defines participants; collective organizer order is saved per
+event, while team routing priority ranks rotation pools. The resolver
+(`resolveEventTypeHosts`) excludes archived members.
 
 ---
 
 ## 8. Slot generation
 
-Booking and rescheduling pages and the embed widget group the displayed starts into morning (before 12:00), afternoon (12:00–16:59), and evening (17:00 onward), in the selected timezone. Only groups with slots are shown. The time grid has no nested scrolling region. Taken slots remain disabled when the event opts to display them.
+Booking and rescheduling pages and the embed widget group the displayed starts into morning (before 12:00) and evening (12:00 onward), in the selected timezone. Only groups with slots are shown. The time grid has no nested scrolling region. Taken slots remain disabled when the event opts to display them.
 
 - Engine: `internal/slots/generate.go`. Input: `[]HostAvailability` (rules,
   overrides, busy intervals, **Role**), `EventConfig` (duration, interval, buffers,
   min-notice, max-future, `RoutingMode`), date range, booker tz, injectable `Now`.
 - Computes per-host free windows per UTC day, intersects/subtracts busy, aligns to
   the slot interval, then `pickHosts` decides per-slot which hosts to surface:
-  - `collective`: all hosts must be free → return all.
+  - `collective`: the organizer and required colleagues must be free. A non-organizer on declared Calnode leave is excluded for that date. Optional hosts join only when available.
   - `round_robin`: every **required** (fixed) host free, **and** one free rotation
     host (priority order) → return required + the pick. No rotation pick available
     ⇒ not offered (kept consistent with booking-time assignment, which always needs
@@ -306,7 +307,7 @@ Booking and rescheduling pages and the embed widget group the displayed starts i
 - **Own-event exclusion (§6.2):** Calnode's own events also surface in Google
   free/busy, so the handler subtracts them (`slots.SubtractIntervals`) — the DB is
   the source of truth for Calnode bookings. The cut set is this host's bookings with
-  a non-empty `booking_hosts.external_event_id` (any status). This de-duplicates
+  a non-empty `booking_hosts.external_event_id`, or a shared invitation accepted on the organizer's calendar (any status). This de-duplicates
   confirmed bookings and, crucially, frees a slot whose booking was *cancelled* but
   whose Google event hasn't been deleted yet — without waiting for the reconciler.
 - **Timezone boundary:** slots are generated per host-local day but bookings are
@@ -838,17 +839,14 @@ as the desired state:
   read-only host) and `owner_id`; on GET and the list, `owner_name`/`owner_email`
   whenever the caller is not the owner (PATCH and duplicate responses omit them). The admin UI gates read-only on `can_edit`, not `owned`.
   ⛔ An admin edit never changes **whose** event type it is. Everything per-owner keeps
-  resolving to `event_types.user_id`: `validateLocation` checks the owner's calendar
-  and Zoom connections (the same rule as an owner's own edit), the editor's "Just me"
+  resolving to `event_types.user_id`, except that collective conferencing validation
+  uses the first required host (the organizer). The editor's "Just me"
   host is the owner, a duplicate belongs to the source's owner, and the test email
   names the owner as host (it is still sent to the admin who asked).
-  Known limitation, unchanged by admin editing: Meet, Teams and Zoom links are minted
-  at booking time by the **primary host's** account (§10): the fixed event type's host or the assigned
-  round-robin/collective host, neither of whom has to be the owner (the host list
-  need not include them). A
-  location saved without a manual link can therefore validate against the owner and
-  still fall back to no link for a host who has no matching connection, and the test
-  email names the owner where a real booking names the primary host.
+  Collective host order defines the organizer; rotating team priority does not
+  override it. A changed organizer must support the selected conferencing choices.
+  Other routing modes retain owner-level location validation and select the
+  booking's actual host at assignment time.
   There is no audit table; admin changes to someone else's event type are logged as
   `event type changed by admin` with action, owner and actor, next to the transfer log
   line. Transfer itself (§7) is unchanged: it still moves only the caller's own event

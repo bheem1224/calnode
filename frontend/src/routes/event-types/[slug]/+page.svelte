@@ -1,4 +1,5 @@
 <script lang="ts">
+ import CollectiveHosts from "$lib/components/event-types/CollectiveHosts.svelte";
  import { bookingLink, singleUseLink } from '$lib/booking-links';
   import { onMount } from "svelte";
   import { page } from "$app/state";
@@ -3075,54 +3076,7 @@
                       {$t("eventTypeEditor.hosts.whoAttends")}
                     </p>
                     {#if togetherHosts.length > 0}
-                      <div class="space-y-2">
-                        {#each togetherHosts as h (h.user_id)}
-                          <div
-                            class="flex items-center justify-between gap-2 rounded-md border px-3 py-2"
-                          >
-                            <div class="min-w-0">
-                              <div class="truncate text-sm font-medium">
-                                {h.name}
-                              </div>
-                              <div
-                                class="truncate text-xs text-muted-foreground"
-                              >
-                                {h.email}
-                              </div>
-                            </div>
-                            <div class="flex shrink-0 items-center gap-2">
-                              <div class="inline-flex rounded-md border p-0.5">
-                                <button
-                                  type="button"
-                                  onclick={() => setOptional(h.user_id, false)}
-                                  class="rounded px-2 py-0.5 text-xs font-medium transition-colors {!h.optional
-                                    ? 'bg-secondary text-secondary-foreground'
-                                    : 'text-muted-foreground hover:text-foreground'}"
-                                >
-                                  {$t("eventTypeEditor.hosts.required")}
-                                </button>
-                                <button
-                                  type="button"
-                                  onclick={() => setOptional(h.user_id, true)}
-                                  class="rounded px-2 py-0.5 text-xs font-medium transition-colors {h.optional
-                                    ? 'bg-secondary text-secondary-foreground'
-                                    : 'text-muted-foreground hover:text-foreground'}"
-                                >
-                                  {$t("eventTypeEditor.hosts.optional")}
-                                </button>
-                              </div>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                onclick={() =>
-                                  removePerson("together", h.user_id)}
-                                >{$t("common.remove")}</Button
-                              >
-                            </div>
-                          </div>
-                        {/each}
-                      </div>
+                      <CollectiveHosts bind:hosts={togetherHosts} />
                     {:else}
                       <p class="text-xs text-muted-foreground">
                         {$t("eventTypeEditor.hosts.togetherEmpty")}

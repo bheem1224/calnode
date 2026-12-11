@@ -61,6 +61,7 @@
 		'{Duration}',
 		'{Host}',
 		'{HostFirst}',
+        '{HostEmail}',
 		'{Scheduler}',
 		'{SchedulerFirst}',
 		'{Location}',

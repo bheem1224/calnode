@@ -1885,6 +1885,8 @@
 			"selectTeam": "Sélectionner une équipe…",
 			"noMembers": "Aucun membre disponible",
 			"noTeams": "Aucune équipe",
+			"organizer": "Organisateur",
+			"organizerHint": "Envoie l’invitation et crée le lien de réunion. Les changements s’appliquent aux nouvelles réservations.",
 			"moveUp": "Monter",
 			"moveDown": "Descendre",
 			"justMeHint": "Chaque réservation vous est attribuée.",
@@ -2448,6 +2450,7 @@
 		"disableOptional": "Désactiver le MFA facultatif sans demander de nouvelle configuration"
 	},
 	"securityOperations": {
+		"calendarDelivery": "Envoi au calendrier",
 		"calendarCleanup": "Nettoyage du calendrier",
 		"zoomRecovery": "Récupération Zoom",
 		"bookingReference": "Référence de réservation",
@@ -2458,7 +2461,7 @@
 		"healthy": "Aucune erreur de calendrier ou d’envoi enregistrée.",
 		"calendarError": "La disponibilité n’a pas pu être vérifiée. Demandez à ce membre de reconnecter le calendrier concerné si le problème persiste.",
 		"retry": "Réessayer l’envoi",
-		"retryHint": "Vérifiez votre identité avant de relancer cette tâche. Une nouvelle tentative peut renvoyer une notification.",
+		"retryHint": "Vérifiez le calendrier ou la boîte de réception avant de relancer une livraison incertaine. Les destinataires confirmés sont ignorés ; un courriel non confirmé peut être renvoyé.",
 		"loadError": "Impossible de charger l’état des envois.",
 		"retryError": "Impossible de relancer cet envoi."
 	},

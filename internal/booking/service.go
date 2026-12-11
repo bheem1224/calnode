@@ -25,7 +25,8 @@ var ErrInvalidGuests = errors.New("additional guests are disabled or invalid (ma
 
 // Service handles booking creation and lifecycle.
 type Service struct {
-	db *sql.DB
+	db             *sql.DB
+	HostExclusions func(context.Context, string, time.Time, time.Time) (map[string]bool, error)
 }
 
 // New returns a Service backed by db.
@@ -283,6 +284,18 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (*Booking, error) 
 		return nil, fmt.Errorf("booking: insert: %w", err)
 	}
 
+	if p.RoutingMode == "collective" && inviteDelivery == InviteByCalendar {
+		var nativeDestination int
+		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM calendar_connections WHERE user_id=? AND is_destination=1 AND provider IN('google','microsoft')`, chosenHost).Scan(&nativeDestination); err != nil {
+			return nil, err
+		}
+		if nativeDestination > 0 {
+			if _, err = tx.ExecContext(ctx, `UPDATE bookings SET calendar_layout='shared' WHERE id=?`, bookingID); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	// Record every attending host; the primary mirrors bookings.host_id.
 	for _, hostID := range assigned {
 		isPrimary := 0
@@ -290,9 +303,14 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (*Booking, error) 
 			isPrimary = 1
 		}
 		if _, err = tx.ExecContext(ctx, `
-			INSERT INTO booking_hosts (id, booking_id, user_id, is_primary)
-			VALUES (?, ?, ?, ?)`,
-			uid.New(), bookingID, hostID, isPrimary); err != nil {
+			INSERT INTO booking_hosts (id, booking_id, user_id, is_primary,attendance_role)
+			VALUES (?, ?, ?, ?, ?) `,
+			uid.New(), bookingID, hostID, isPrimary, func() string {
+				if slices.Contains(p.OptionalHosts, hostID) {
+					return "optional"
+				}
+				return "required"
+			}()); err != nil {
 			return nil, fmt.Errorf("booking: insert host: %w", err)
 		}
 	}
@@ -707,6 +725,14 @@ func (s *Service) RescheduleAttendeeWithChange(ctx context.Context, bookingID st
 }
 
 func (s *Service) reschedule(ctx context.Context, bookingID string, newStart, newEnd time.Time, attendee bool) (*Booking, bool, error) {
+	excluded := map[string]bool{}
+	if s.HostExclusions != nil {
+		var err error
+		excluded, err = s.HostExclusions(ctx, bookingID, newStart, newEnd)
+		if err != nil {
+			return nil, false, err
+		}
+	}
 	startStr := newStart.UTC().Format(time.RFC3339Nano)
 	endStr := newEnd.UTC().Format(time.RFC3339Nano)
 
@@ -742,30 +768,45 @@ func (s *Service) reschedule(ctx context.Context, bookingID string, newStart, ne
 		}
 	}
 
-	// Every host on this booking keeps their seat through a reschedule, so each
-	// must be free at the new time — not just the primary. Read the host list
+	// Required hosts must be free at the new time; unavailable optional hosts
+	// and colleagues on declared leave lose their seat. Read the host list
 	// fully before the per-host overlap queries (single-connection pool).
-	hostRows, err := tx.QueryContext(ctx, `SELECT user_id FROM booking_hosts WHERE booking_id = ?`, bookingID)
+	hostRows, err := tx.QueryContext(ctx, `SELECT user_id,attendance_role,is_primary FROM booking_hosts WHERE booking_id = ?`, bookingID)
 	if err != nil {
 		return nil, false, fmt.Errorf("booking: reschedule hosts: %w", err)
 	}
 	var hostIDs []string
+	optional := map[string]bool{}
 	for hostRows.Next() {
-		var u string
-		if err := hostRows.Scan(&u); err != nil {
+		var u, role string
+		var primary bool
+		if err := hostRows.Scan(&u, &role, &primary); err != nil {
 			hostRows.Close() // #nosec G104 -- already returning the scan error; nothing more actionable
 			return nil, false, fmt.Errorf("booking: reschedule hosts scan: %w", err)
 		}
 		hostIDs = append(hostIDs, u)
+		optional[u] = role == "optional" && !primary
 	}
 	hostRows.Close()       // #nosec G104 -- rows already fully consumed above; nothing actionable on close error
 	if len(hostIDs) == 0 { // legacy booking with no booking_hosts rows
 		hostIDs = []string{b.HostID}
 	}
 	for _, hid := range hostIDs {
+		if excluded[hid] {
+			if _, err = tx.ExecContext(ctx, `DELETE FROM booking_hosts WHERE booking_id=? AND user_id=? AND is_primary=0`, bookingID, hid); err != nil {
+				return nil, false, err
+			}
+			continue
+		}
 		busy, err := hostBusy(ctx, tx, hid, startStr, endStr, bookingID)
 		if err != nil {
 			return nil, false, fmt.Errorf("booking: reschedule overlap: %w", err)
+		}
+		if busy && optional[hid] {
+			if _, err = tx.ExecContext(ctx, `DELETE FROM booking_hosts WHERE booking_id=? AND user_id=? AND is_primary=0`, bookingID, hid); err != nil {
+				return nil, false, err
+			}
+			continue
 		}
 		if busy {
 			return nil, false, ErrDoubleBooked
@@ -790,6 +831,9 @@ func (s *Service) reschedule(ctx context.Context, bookingID string, newStart, ne
 		return nil, false, fmt.Errorf("booking: reschedule update: %w", err)
 	}
 
+	if err := replaceReminders(ctx, tx, b, newStart.UTC()); err != nil {
+		return nil, false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, false, fmt.Errorf("booking: reschedule commit: %w", err)
 	}

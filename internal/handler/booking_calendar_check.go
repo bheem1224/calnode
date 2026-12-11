@@ -33,7 +33,17 @@ var calendarCheckTimeout = 15 * time.Second
 func (h *Handler) calendarFreeHosts(ctx context.Context, et *bookableEventType, candidates, required, optional []string, start, end time.Time) ([]string, []string, error) {
 	gc := h.getCal()
 	if gc == nil {
-		return candidates, optional, nil
+		var available []string
+		for _, id := range optional {
+			okay, e := h.hostAvailableAt(ctx, id, et.ID, start, end)
+			if e != nil {
+				return nil, nil, e
+			}
+			if okay {
+				available = append(available, id)
+			}
+		}
+		return candidates, available, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, calendarCheckTimeout)
 	defer cancel()
@@ -62,6 +72,16 @@ func (h *Handler) calendarFreeHosts(ctx context.Context, et *bookableEventType, 
 		go func(id string) {
 			defer wg.Done()
 			loc, _, _, err := h.loadHostScheduleWithOverride(ctx, id, et.ID, nil)
+			if err == nil && slices.Contains(optional, id) {
+				var okay bool
+				okay, err = h.hostAvailableAt(ctx, id, et.ID, start, end)
+				if err == nil && !okay {
+					mu.Lock()
+					verdicts[id] = verdict{false, nil}
+					mu.Unlock()
+					return
+				}
+			}
 			var free bool
 			if err == nil {
 				free, err = h.calendarFreeAt(calendar.WithHolidayLocation(ctx, loc), gc, id, window)

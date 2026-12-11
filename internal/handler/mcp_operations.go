@@ -458,7 +458,38 @@ func (h *Handler) agentApplicationLogs(w http.ResponseWriter, r *http.Request) {
 			items = append(items, map[string]string{"id": id, "type": kind, "status": status, "created_at": at})
 		}
 	}
-	h.writeJSON(w, 200, map[string]any{"items": items, "source": "application job activity; raw container logs are not exposed"})
+	rows.Close()
+	delivery, err := h.db.QueryContext(r.Context(), `SELECT bh.booking_id,u.name,bh.is_primary,bh.calendar_error,bh.needs_sync,COALESCE(bh.external_event_id,''),b.calendar_layout,COALESCE((SELECT x.external_event_id FROM booking_hosts x WHERE x.booking_id=b.id AND x.is_primary=1),''),COALESCE((SELECT x.calendar_error FROM booking_hosts x WHERE x.booking_id=b.id AND x.is_primary=1),'') FROM booking_hosts bh JOIN bookings b ON b.id=bh.booking_id JOIN users u ON u.id=bh.user_id WHERE b.status='confirmed' ORDER BY b.created_at DESC LIMIT 100`)
+	if err != nil {
+		h.writeError(w, 500, "could not load calendar deliveries")
+		return
+	}
+	deliveries := []map[string]string{}
+	for delivery.Next() {
+		var id, name, message, external, layout, organizerEvent, organizerError string
+		var primary, dirty bool
+		if delivery.Scan(&id, &name, &primary, &message, &dirty, &external, &layout, &organizerEvent, &organizerError) != nil {
+			continue
+		}
+		state := "pending"
+		if external != "" {
+			state = "provider_accepted"
+		}
+		if layout == "shared" && !primary {
+			if organizerEvent != "" {
+				state = "invited_via_organizer"
+			}
+			if organizerError != "" {
+				message = "Organizer calendar delivery requires attention"
+			}
+		}
+		if dirty || message != "" {
+			state = "needs_attention"
+		}
+		deliveries = append(deliveries, map[string]string{"booking_id": id, "host": name, "state": state, "error": message})
+	}
+	delivery.Close()
+	h.writeJSON(w, 200, map[string]any{"items": items, "calendar_deliveries": deliveries, "source": "application job activity; raw container logs are not exposed"})
 }
 
 // Filtering tools/list is an affordance; every execution still checks authority.
