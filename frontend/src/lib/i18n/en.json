@@ -1887,6 +1887,8 @@
 			"noTeams": "No teams",
 			"organizer": "Organizer",
 			"organizerHint": "Sends the calendar invitation and creates the meeting link. Changes apply to new bookings.",
+			"reorder": "Reorder {name}",
+			"reorderHint": "Drag to reorder, or use the up and down arrow keys.",
 			"moveUp": "Move up",
 			"moveDown": "Move down",
 			"justMeHint": "Every booking goes to you.",

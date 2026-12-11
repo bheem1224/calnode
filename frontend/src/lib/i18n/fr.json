@@ -1887,6 +1887,8 @@
 			"noTeams": "Aucune équipe",
 			"organizer": "Organisateur",
 			"organizerHint": "Envoie l’invitation et crée le lien de réunion. Les changements s’appliquent aux nouvelles réservations.",
+			"reorder": "Réorganiser {name}",
+			"reorderHint": "Faites glisser pour réorganiser, ou utilisez les flèches haut et bas du clavier.",
 			"moveUp": "Monter",
 			"moveDown": "Descendre",
 			"justMeHint": "Chaque réservation vous est attribuée.",
